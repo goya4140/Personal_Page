@@ -1,210 +1,252 @@
 <!doctype html><html lang="zh-CN" data-locale="zh"><head>
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Lobals：让多模态模型在隐空间回看视觉证据 | Linhao Wang</title>
-  <meta name="description" content="理解一种无需训练的测试时解码：按视觉 token 注意力选择中间层窗口，再计算一次以改善视觉感知。">
+  <meta name="description" content="解读可复用层、逐 token 窗口选择和 KV 缓存；先看三种骨干的主实验，再核对选择消融、注意力证据、1.70 倍延迟及评分协议边界。">
   <meta name="theme-color" content="#f7fbff">
   <meta property="og:title" content="Lobals：让多模态模型在隐空间回看视觉证据">
-  <meta property="og:description" content="理解一种无需训练的测试时解码：按视觉 token 注意力选择中间层窗口，再计算一次以改善视觉感知。">
+  <meta property="og:description" content="解读可复用层、逐 token 窗口选择和 KV 缓存；先看三种骨干的主实验，再核对选择消融、注意力证据、1.70 倍延迟及评分协议边界。">
   <meta property="og:type" content="website">
   <link rel="icon" href="../../assets/img/favicon.svg" type="image/svg+xml">
   <script src="../../assets/js/preferences.js"></script>
   <link rel="stylesheet" href="../../assets/css/theme-luka.css">
   <link rel="stylesheet" href="../../assets/css/personal.css">
-<link rel="stylesheet" href="../../assets/css/blog.css"><link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css"><link rel="alternate" hreflang="en" href="../../en/blog/globals/"><link rel="canonical" href="https://goya4140.github.io/blog/globals/"></head><body class="theme-luka blog-page article-page" data-page="article" data-title-zh="Lobals：让多模态模型在隐空间回看视觉证据" data-title-en="Lobals: revisiting visual evidence in latent space" data-language-url="../../en/blog/globals/"><div class="reading-progress" aria-hidden="true"></div><a class="skip-link" href="#article-content">跳至正文</a><nav class="top-nav" aria-label="Main navigation"><div class="nav-container"><a class="wordmark" href="../../">LW<span class="wordmark-dot">.</span><span class="nav-caption"><span class="lang-zh">个人主页</span><span class="lang-en" lang="en">PERSONAL HOMEPAGE</span></span></a><div class="nav-right"><nav class="page-nav" aria-label="Pages"><a href="../../" class="page-link"><span class="lang-zh">主页</span><span class="lang-en" lang="en">Home</span></a><a href="../" class="page-link" aria-current="page">Blog</a></nav><a class="nav-contact" href="mailto:wanglinhao4140@gmail.com"><span class="lang-zh">联系我</span><span class="lang-en" lang="en">Get in touch</span> <span aria-hidden="true">↗</span></a><button id="languageToggle" class="language-toggle" aria-label="Switch to English">EN</button><button id="themeToggle" class="theme-toggle" aria-label="切换深色模式" aria-pressed="false"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button></div></div></nav><main class="article-main"><a class="article-back" href="../">← 全部文章</a><header class="article-header"><div class="post-meta"><span class="post-kind">论文阅读</span><span>约 9 分钟</span><span>中文原稿</span><time datetime="2026-11-28">2026-11-28</time></div><div class="article-heading-layout has-art"><div><h1>Lobals：让多模态模型在隐空间回看视觉证据</h1><p class="article-summary">理解一种无需训练的测试时解码：按视觉 token 注意力选择中间层窗口，再计算一次以改善视觉感知。</p><div class="post-topics"><span>人工智能</span><span>多模态模型</span><span>论文阅读</span></div></div><a class="article-heading-art" href="../../assets/img/blog/globals/overview.png" target="_blank" rel="noopener"><img class="article-heading-image" src="../../assets/img/blog/globals/overview.png" alt="Lobals：让多模态模型在隐空间回看视觉证据" width="3072" height="1536" loading="lazy" decoding="async"><span>点击查看大图 ↗</span></a></div><div class="article-paper"><span>阅读论文</span><a href="https://arxiv.org/abs/2611.30480" target="_blank" rel="noopener noreferrer">Test-Time Latent Computation to Improve Visual Perception in Multimodal Large Language Models ↗</a><small>arXiv v1 · 2026-11-23</small></div></header><div class="article-layout"><div class="article-column"><details class="mobile-toc"><summary>本文目录</summary><ol><li><a href="#section-1">一、课题解读：视觉理解为什么需要“再看一遍”</a></li><li><a href="#section-2">二、相关文献解读：从 token 推理到 latent computation</a></li><li><a href="#section-3">三、研究问题解读：本文究竟要验证什么</a></li><li><a href="#section-4">四、方法解读：从稳定层带到 Lobals 解码</a></li><li><a href="#section-8">五、实验设计与结果：增益来自哪里，代价是多少</a></li><li><a href="#section-13">六、我们自己的思考</a></li></ol></details><article class="article-prose" id="article-content" data-article-id="globals" lang="zh-CN"><p>很多视觉语言模型并不是“看不见”图像，而是在生成答案的后半段逐渐把注意力从视觉 token 移向语言输出。于是，模型可能数错遮挡物、把阴天说成下雨，或在细粒度视觉问答中凭语言先验补出图片里没有的内容。<strong>Test-Time Latent Computation to Improve Visual Perception in Multimodal Large Language Models</strong> 研究的问题是：不训练新参数、不增加外部工具，能否让模型在生成时回到更有视觉证据的隐状态区域，再计算一次。</p>
-<p>本文解读 Chen Yang、Zheng Fang、Wenqi Fan 与 Jun Xia 的 <a href="https://arxiv.org/abs/2611.30480" target="_blank" rel="noopener noreferrer">Test-Time Latent Computation to Improve Visual Perception in Multimodal Large Language Models</a>（arXiv v1，2026-11-23）。论文提出训练免费的 <strong>Lobals（Look Back in the Latent Space）</strong>，并公开了<a href="https://github.com/wuycM/Lobals" target="_blank" rel="noopener noreferrer">实现代码</a>。</p>
-<h2 id="section-1">一、课题解读：视觉理解为什么需要“再看一遍”</h2>
-<p>MLLM 通常先把图片编码为视觉 token，再与文本 token 一起经过多层 Transformer，最后生成答案。一次前向传播中，浅层更多负责聚合视觉信息，中间层进行跨模态融合，深层逐渐转向输出预测。若模型在深层过早依赖语言模式，表面流畅的答案可能不再紧贴图片。</p>
-<p>这类问题在计数、空间关系、细粒度辨识和视觉幻觉中尤其明显。理想的测试时扩展不一定要输出更长的思维链，也可以在<strong>隐藏状态空间</strong>增加计算：保留当前语义状态，把某个与图像交互较强的层窗口重新运行，再继续生成。</p>
-<h2 id="section-2">二、相关文献解读：从 token 推理到 latent computation</h2>
+<link rel="stylesheet" href="../../assets/css/blog.css"><link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css"><link rel="alternate" hreflang="en" href="../../en/blog/globals/"><link rel="canonical" href="https://goya4140.github.io/blog/globals/"></head><body class="theme-luka blog-page article-page" data-page="article" data-title-zh="Lobals：让多模态模型在隐空间回看视觉证据" data-title-en="Lobals: revisiting visual evidence in latent space" data-language-url="../../en/blog/globals/"><div class="reading-progress" aria-hidden="true"></div><a class="skip-link" href="#article-content">跳至正文</a><nav class="top-nav" aria-label="Main navigation"><div class="nav-container"><a class="wordmark" href="../../">LW<span class="wordmark-dot">.</span><span class="nav-caption"><span class="lang-zh">个人主页</span><span class="lang-en" lang="en">PERSONAL HOMEPAGE</span></span></a><div class="nav-right"><nav class="page-nav" aria-label="Pages"><a href="../../" class="page-link"><span class="lang-zh">主页</span><span class="lang-en" lang="en">Home</span></a><a href="../" class="page-link" aria-current="page">Blog</a></nav><a class="nav-contact" href="mailto:wanglinhao4140@gmail.com"><span class="lang-zh">联系我</span><span class="lang-en" lang="en">Get in touch</span> <span aria-hidden="true">↗</span></a><button id="languageToggle" class="language-toggle" aria-label="Switch to English">EN</button><button id="themeToggle" class="theme-toggle" aria-label="切换深色模式" aria-pressed="false"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button></div></div></nav><main class="article-main"><a class="article-back" href="../">← 全部文章</a><header class="article-header"><div class="post-meta"><span class="post-kind">论文阅读</span><span>约 14 分钟</span><span>中文原稿</span><time datetime="2026-11-28">2026-11-28</time></div><div class="article-heading-layout has-art"><div><h1>Lobals：让多模态模型在隐空间回看视觉证据</h1><p class="article-summary">解读可复用层、逐 token 窗口选择和 KV 缓存；先看三种骨干的主实验，再核对选择消融、注意力证据、1.70 倍延迟及评分协议边界。</p><div class="post-topics"><span>人工智能</span><span>多模态模型</span><span>论文阅读</span></div></div><a class="article-heading-art" href="../../assets/img/blog/globals/overview.png" target="_blank" rel="noopener"><img class="article-heading-image" src="../../assets/img/blog/globals/overview.png" alt="Lobals：让多模态模型在隐空间回看视觉证据" width="3072" height="1536" loading="lazy" decoding="async"><span>点击查看大图 ↗</span></a></div><div class="article-paper"><span>阅读论文</span><a href="https://arxiv.org/abs/2611.30480v1" target="_blank" rel="noopener noreferrer">Test-Time Latent Computation to Improve Visual Perception in Multimodal Large Language Models ↗</a><small>arXiv v1 · 2026-11-23</small></div></header><div class="article-layout"><div class="article-column"><details class="mobile-toc"><summary>本文目录</summary><ol><li><a href="#section-1">一、课题解读：让模型在回答前更充分地看图</a></li><li><a href="#section-2">二、相关文献解读：额外计算究竟改在哪里</a></li><li><a href="#section-3">三、研究问题解读：复用哪里，怎样选择，代价多少</a></li><li><a href="#section-4">四、方法解读：先确定可复用区域，再逐 token 回看</a></li><li><a href="#section-10">五、实验设计与结果：先看完整方法的成绩</a></li><li><a href="#section-17">六、我们自己的思考</a></li></ol></details><article class="article-prose" id="article-content" data-article-id="globals" lang="zh-CN"><p>模型把图中的五只牡蛎数成六只，未必是因为它完全没有识别能力，也可能是生成答案时没有充分利用已有的视觉信息。这篇论文尝试把额外推理预算放进模型内部：让一段已经训练好的 Transformer 层再执行一次，给当前隐藏状态一次重新读取视觉证据的机会。</p>
+<p>本文解读 Chen Yang、Zheng Fang、Wenqi Fan、Jun Xia 的 <strong>Test-Time Latent Computation to Improve Visual Perception in Multimodal Large Language Models</strong>，以 15 页论文 PDF 为主要依据，对应 <a href="https://arxiv.org/abs/2611.30480v1" target="_blank" rel="noopener noreferrer">arXiv v1，2026-11-23</a>。方法简称 <strong>Lobals，Look Back in the Latent Space</strong>。它无需更新权重，但需要修改模型的推理执行路径，并付出额外计算和延迟。</p>
+<h2 id="section-1">一、课题解读：让模型在回答前更充分地看图</h2>
+<p>常见多模态大模型先把图像编码为视觉 tokens，再与问题文本一起输入语言模型。生成答案时，当前 token 的隐藏状态通过注意力读取图像和上下文，逐层形成下一 token 的预测。</p>
+<p>这里至少有两类不同的失败：图像编码阶段没有保留关键细节，或者关键细节已经存在于视觉表示中，却没有被回答过程充分使用。前者可能需要更好的编码器、分辨率或局部放大；后者则可以尝试改变已有表示的处理方式。</p>
+<p>本领域的一个研究问题是：<strong>保持模型权重和输入图像不变，能否增加有针对性的内部计算，让回答更依赖实际视觉证据？</strong> 额外计算可以表现为生成更长的文字，也可以表现为重复处理隐藏状态。后一种做法增加有效计算深度，却不必先输出一段可读的思维链。</p>
+<p>这并不自动增加图像分辨率，也不会凭空恢复编码器已经丢失的信息。它能改善哪一种视觉错误，需要通过任务结果与机制分析分别检查。</p>
+<h2 id="section-2">二、相关文献解读：额外计算究竟改在哪里</h2>
 <div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
 <tr>
-<th>方向</th>
-<th>代表性思路</th>
-<th>与 Lobals 的关系</th>
+<th>工作</th>
+<th>主要思路</th>
+<th>与 Lobals 的区别</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>层间表征分析</td>
-<td>研究不同深度如何逐步形成语义和预测</td>
-<td>提供“层不是同质计算”的观察基础</td>
+<td><a href="https://arxiv.org/abs/2311.16922" target="_blank" rel="noopener noreferrer">VCD</a></td>
+<td>对比原图与受扰图像下的输出分布，抑制过度依赖语言先验的预测</td>
+<td>在输出分布之间做对比</td>
 </tr>
 <tr>
-<td>训练式循环计算</td>
-<td>通过共享或循环 Transformer 层增加有效深度</td>
-<td>Lobals 借鉴额外 latent computation，但不改参数、不训练</td>
+<td><a href="https://arxiv.org/abs/2407.21771" target="_blank" rel="noopener noreferrer">PAI</a></td>
+<td>增强图像 token 的注意力，并利用纯文本与多模态预测的差异减弱文本惯性</td>
+<td>直接干预注意力和解码分布</td>
 </tr>
 <tr>
-<td>训练免费的深度适配</td>
-<td>在冻结模型中跳过或重复连续层</td>
-<td>Lobals 将重复计算定位到视觉证据最强的窗口</td>
-</tr>
-<tr>
-<td>视觉幻觉缓解</td>
-<td>直接放大视觉 token 或进行对比解码</td>
-<td>Lobals 不改 attention 权重，而是重新打开视觉交互区域</td>
+<td><a href="https://arxiv.org/abs/2503.13107" target="_blank" rel="noopener noreferrer">ClearSight / VAF</a></td>
+<td>在中间层的视觉感知头中加强视觉信号</td>
+<td>有选择地调整视觉注意力</td>
 </tr>
 </tbody>
-</table></div><p>因此，论文的差异不只是“多算几层”，而是提出两个条件：先找出不会破坏正常语言生成的<strong>稳定可复用带</strong>，再在每个生成步依据视觉 token attention 动态选择窗口。</p>
-<h2 id="section-3">三、研究问题解读：本文究竟要验证什么</h2>
-<p>下面是我们的阅读归纳：</p>
+</table></div><p>这些工作共同关注模型是否充分利用图像。Lobals 的干预位置是<strong>层的执行顺序</strong>：它依据注意力选择一段已有层，然后让当前隐藏状态通过这段层再次计算。选择依据是注意力，但没有直接把视觉注意力权重乘上一个增强系数。</p>
+<p>论文也承接语言模型中的循环层和潜在推理研究：一部分方法需要专门训练可循环结构，另一部分探索冻结模型中的层能否直接复用。本文把这种问题推进到多模态模型，并加入面向视觉证据的窗口选择。</p>
+<h2 id="section-3">三、研究问题解读：复用哪里，怎样选择，代价多少</h2>
+<p>我们将论文整理为三个问题；这是阅读归纳。</p>
 <ol>
-<li>MLLM 是否包含可以安全重复前向的连续层区域？如何识别它的边界？</li>
-<li>在这个区域中，按视觉 token attention 选择窗口，是否比固定或随机重复更可靠？</li>
-<li>这种额外 latent computation 能否同时改善通用视觉理解、幻觉抑制和视觉中心任务？</li>
-<li>增益是否值得付出的推理延迟，并且对窗口长度是否敏感？</li>
+<li><strong>哪些层可以重复执行而不破坏生成？</strong> 隐藏状态被送回较早层时，输入分布可能改变，模型可能输出乱码或重复内容。</li>
+<li><strong>在可复用区域内，应该把计算预算放在哪一段？</strong> 随机选层与依据当前视觉注意力选层，是否产生不同收益？</li>
+<li><strong>完整方法能否改善任务表现，收益是否值得开销？</strong> 需要先比较整体任务成绩，再检查窗口消融、注意力变化和真实运行时间。</li>
 </ol>
-<h2 id="section-4">四、方法解读：从稳定层带到 Lobals 解码</h2>
-<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/globals/overview.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/globals/overview.png" alt="Lobals 的隐空间回看示意" loading="lazy" decoding="async"></a><figcaption>图 1 · 普通前向只经过一次层堆栈；Lobals 从可复用区域末端取隐状态，回送到其中的一个窗口，再继续到输出层。来源：原论文 Figure 1，PDF 第 3 页；原图渲染。</figcaption></figure>
-<h3 id="section-5">第一步：用流畅性筛出可复用层带</h3>
-<p>作者在 Qwen3-VL-2B/8B/32B 和 InternVL3.5-14B 上，从 COCO 抽取 500 张图，用“Describe the image”生成描述。对每个候选窗口，把某层后的隐状态送回更早的起始层，重新运行连续层，再恢复正常解码；如果任何样本出现重复、乱码或不流畅，就认为该范围会破坏生成。</p>
-<p>得到的稳定区域分别是：Qwen3-VL-2B 的 <strong>[4, 27]</strong>、Qwen3-VL-8B 的 <strong>[8, 35]</strong>、Qwen3-VL-32B 的 <strong>[8, 63]</strong>、InternVL3.5-14B 的 <strong>[8, 39]</strong>。论文观察到，起点通常是第一次出现 attention sink 的层，终点是倒数第二层；最后一层直接连接 logits，重复它更容易扰乱输出。</p>
-<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/globals/fluency-analysis.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/globals/fluency-analysis.png" alt="不同 MLLM 的隐空间回看流畅性" loading="lazy" decoding="async"></a><figcaption>图 2 · 黄色表示 500 个样本均保持流畅，蓝色表示至少一个样本出现非流畅输出。稳定区域因模型而异。来源：原论文 Figure 2，PDF 第 4 页；原图渲染。</figcaption></figure>
-<p>在 Qwen3-VL-8B 中，稳定区域内重新运行后的隐状态平均余弦相似度为 <strong>0.996</strong>；回看第 7 层时降到 <strong>0.671</strong>，回看更早的 [1, 6] 区域时降到 <strong>0.277</strong>。这支持“中后层更像渐进式精炼区”的解释，但不等于证明它只承载视觉推理。</p>
-<h3 id="section-6">第二步：每个生成步计算视觉注意力</h3>
-<p>设可复用层带为 (mathcal{R}=[s,e])，当前生成步为 (t)，视觉 token 位置集合为 (mathcal{V})，第 (ell) 层有 (H) 个 attention head。作者定义视觉 token attention ratio：</p>
-<div class="math-display"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msubsup><mi>α</mi><mi>t</mi><mrow><mo stretchy="false">(</mo><mi mathvariant="normal">ℓ</mi><mo stretchy="false">)</mo></mrow></msubsup><mo>=</mo><mfrac><mn>1</mn><mi>H</mi></mfrac><munderover><mo>∑</mo><mrow><mi>h</mi><mo>=</mo><mn>1</mn></mrow><mi>H</mi></munderover><munder><mo>∑</mo><mrow><mi>j</mi><mo>∈</mo><mi mathvariant="script">V</mi></mrow></munder><msubsup><mi>A</mi><mrow><mi>t</mi><mo separator="true">,</mo><mi>h</mi><mo separator="true">,</mo><mi>j</mi></mrow><mrow><mo stretchy="false">(</mo><mi mathvariant="normal">ℓ</mi><mo stretchy="false">)</mo></mrow></msubsup><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">\alpha_t^{(\ell)}=\frac{1}{H}\sum_{h=1}^{H}\sum_{j\in\mathcal{V}}A_{t,h,j}^{(\ell)}.</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1.2906em;vertical-align:-0.2458em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0037em;">α</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.0448em;"><span style="top:-2.4542em;margin-left:-0.0037em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.2198em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mopen mtight">(</span><span class="mord mtight">ℓ</span><span class="mclose mtight">)</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2458em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:3.2588em;vertical-align:-1.4304em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3214em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0813em;">H</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.8283em;"><span style="top:-1.8479em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">h</span><span class="mrel mtight">=</span><span class="mord mtight">1</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span><span style="top:-4.3em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0813em;">H</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.3021em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.05em;"><span style="top:-1.8557em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span><span class="mrel mtight">∈</span><span class="mord mathcal mtight" style="margin-right:0.0822em;">V</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.4304em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">A</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.0448em;"><span style="top:-2.3987em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mpunct mtight">,</span><span class="mord mathnormal mtight">h</span><span class="mpunct mtight">,</span><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span></span></span></span><span style="top:-3.2198em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mopen mtight">(</span><span class="mord mtight">ℓ</span><span class="mclose mtight">)</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.4374em;"><span></span></span></span></span></span></span><span class="mord">.</span></span></span></span></span></div>
-<p>它表示当前 token 在该层分配给视觉证据的平均注意力比例。给定窗口长度 (k)，Lobals 枚举 (mathcal{R}) 内所有连续窗口，选择累计比例最大的窗口：</p>
-<div class="math-display"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msubsup><mi>W</mi><mi>t</mi><mo>∗</mo></msubsup><mo>=</mo><mi>arg</mi><mo>⁡</mo><munder><mrow><mi>max</mi><mo>⁡</mo></mrow><mrow><mi>W</mi><mo>⊆</mo><mi mathvariant="script">R</mi><mo separator="true">,</mo><mtext> </mtext><mi mathvariant="normal">∣</mi><mi>W</mi><mi mathvariant="normal">∣</mi><mo>=</mo><mi>k</mi></mrow></munder><munder><mo>∑</mo><mrow><mi mathvariant="normal">ℓ</mi><mo>∈</mo><mi>W</mi></mrow></munder><msubsup><mi>α</mi><mi>t</mi><mrow><mo stretchy="false">(</mo><mi mathvariant="normal">ℓ</mi><mo stretchy="false">)</mo></mrow></msubsup><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">W_t^*=\arg\max_{W\subseteq\mathcal{R},\,|W|=k}\sum_{\ell\in W}\alpha_t^{(\ell)}.</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.9857em;vertical-align:-0.247em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">W</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.7387em;"><span style="top:-2.453em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mbin mtight">∗</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.247em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.3795em;vertical-align:-1.3295em;"></span><span class="mop">ar<span style="margin-right:0.0139em;">g</span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.4306em;"><span style="top:-2.309em;margin-left:0em;"><span class="pstrut" style="height:3em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.1389em;">W</span><span class="mrel mtight">⊆</span><span class="mord mathcal mtight">R</span><span class="mpunct mtight">,</span><span class="mspace mtight" style="margin-right:0.1952em;"></span><span class="mord mtight">∣</span><span class="mord mathnormal mtight" style="margin-right:0.1389em;">W</span><span class="mord mtight">∣</span><span class="mrel mtight">=</span><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span><span class="mop">max</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.966em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.05em;"><span style="top:-1.8479em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">ℓ</span><span class="mrel mtight">∈</span><span class="mord mathnormal mtight" style="margin-right:0.1389em;">W</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.3295em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0037em;">α</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.0448em;"><span style="top:-2.4542em;margin-left:-0.0037em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.2198em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mopen mtight">(</span><span class="mord mtight">ℓ</span><span class="mclose mtight">)</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2458em;"><span></span></span></span></span></span></span><span class="mord">.</span></span></span></span></span></div>
-<p>这里的选择是<strong>逐生成步</strong>进行的，因此同一张图的不同输出 token 可以回看不同层窗口。</p>
-<h3 id="section-7">第三步：将末端隐状态回送到选中窗口</h3>
-<p>正常路径是从 (s) 一直运行到 (e)，再进入最终输出层。Lobals 先完成正常前向，取得 (e) 层后的隐状态 (mathbf h_t^{(e)})，然后把它送回选中窗口 (W_t^*=[a_t,b_t])，重新运行这些层，再把精炼后的状态交给 (e) 之后的最终层。它不改权重，也不调用额外视觉工具。</p>
-<p>实现上，下一步仍使用正常前向产生的 KV cache；回看计算只修改用于当前 token 预测的隐状态，不把新 key/value 写回持久 cache。这让它保持标准自回归解码的一致性。</p>
-<h2 id="section-8">五、实验设计与结果：增益来自哪里，代价是多少</h2>
-<h3 id="section-9">主实验：三种开源 MLLM、六个多模态基准</h3>
-<p>作者测试 Qwen3-VL-2B、Qwen3-VL-8B 和 InternVL3.5-14B，比较 Base、VCD、PAI、VAF 与 Lobals。任务覆盖通用理解（RealWorldQA、MMStar、MME）、视觉幻觉（POPE、MMHal-Bench）和视觉中心理解（MMVP）。所有实验在 NVIDIA H200 上以 temperature 0、top-p 1.0 运行；平均分中 MME 除以 2800，MMHal-Bench 除以 6。</p>
+<h2 id="section-4">四、方法解读：先确定可复用区域，再逐 token 回看</h2>
+<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/globals/overview.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/globals/overview.png" alt="标准前向与潜在空间回看的对比" loading="lazy" decoding="async"></a><figcaption>图 1 · 原论文 Figure 1，PDF 第 2 页。紫色为可复用区域，橙色为本次选中的窗口。隐藏状态先正常向前计算，再从倒数第二层回送到窗口起点，窗口结束后接到最后一层。使用作者源文件中的原始矢量图转为 PNG，未改绘。</figcaption></figure>
+<h3 id="section-5">第一步：为每个模型确定可复用层区间</h3>
+<p>作者对每个模型抽取 <strong>500 张 COCO 图像</strong>，提示其描述图像，测试不同起止层的回送组合。输出由 <strong>GPT-5.1 判断语言流畅性</strong>；只要其中一个样本出现非流畅输出，对应组合就被判为破坏生成。</p>
+<p>由此得到的区域为：Qwen3-VL-2B 的 <strong>[4, 27]</strong>、Qwen3-VL-8B 的 <strong>[8, 35]</strong>、Qwen3-VL-32B 的 <strong>[8, 63]</strong>，以及 InternVL3.5-14B 的 <strong>[8, 39]</strong>。层号从 1 开始。32B 模型用于这里的区域分析，没有进入正文 Table 2 的主实验。</p>
+<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/globals/fluency-analysis.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/globals/fluency-analysis.png" alt="四个模型中不同回送窗口对应的生成流畅性" loading="lazy" decoding="async"></a><figcaption>图 2 · 原论文 Figure 2，PDF 第 3 页。横纵轴对应窗口终止层与起始层；黄色表示所抽样输出全部流畅，蓝色表示至少一个不流畅。该图检验生成稳定性，不检验答案事实正确性。原图转为 PNG，未改绘。</figcaption></figure>
+<p>作者观察到，区域起点与 <strong>attention sink 首次出现的层</strong>相邻：生成 token 开始把大量注意力分给序列首 token。区域终点则是倒数第二层。作者据此提出一个定位规则。这个规则是跨所测模型的经验观察，没有给出所有架构都成立的保证，也没有提供可直接套用到任意模型的统一自动阈值。</p>
+<p>Qwen3-VL-8B 的补充分析中，区域内回算后的隐藏状态与原状态的平均余弦相似度为 <strong>0.996</strong>；送回第 7 层为 <strong>0.671</strong>，送回更早区域的平均值为 <strong>0.277</strong>。这支持“中后层回算扰动相对较小”的解释。余弦相似度高仍不等于视觉理解正确；稳定区域的定义首先是没有观察到语言生成崩溃。</p>
+<h3 id="section-6">第二步：当前 token 正常前向，测量各层看图的比例</h3>
+<p>在每个生成步骤，模型先做一次正常前向。对可复用区域内的每一层，把当前 token 分给所有视觉 token 的注意力相加，再在注意力头之间平均：</p>
+<div class="math-display"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msubsup><mi>α</mi><mi>t</mi><mrow><mo stretchy="false">(</mo><mi mathvariant="normal">ℓ</mi><mo stretchy="false">)</mo></mrow></msubsup><mo>=</mo><mfrac><mn>1</mn><mi>H</mi></mfrac><munderover><mo>∑</mo><mrow><mi>h</mi><mo>=</mo><mn>1</mn></mrow><mi>H</mi></munderover><munder><mo>∑</mo><mrow><mi>j</mi><mo>∈</mo><mi>V</mi></mrow></munder><msubsup><mi>A</mi><mrow><mi>t</mi><mo separator="true">,</mo><mi>h</mi><mo separator="true">,</mo><mi>j</mi></mrow><mrow><mo stretchy="false">(</mo><mi mathvariant="normal">ℓ</mi><mo stretchy="false">)</mo></mrow></msubsup><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">\alpha_t^{(\ell)}=\frac{1}{H}\sum_{h=1}^{H}\sum_{j\in V}A_{t,h,j}^{(\ell)}.</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1.2906em;vertical-align:-0.2458em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0037em;">α</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.0448em;"><span style="top:-2.4542em;margin-left:-0.0037em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.2198em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mopen mtight">(</span><span class="mord mtight">ℓ</span><span class="mclose mtight">)</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2458em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:3.2588em;vertical-align:-1.4304em;"></span><span class="mord"><span class="mopen nulldelimiter"></span><span class="mfrac"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.3214em;"><span style="top:-2.314em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0813em;">H</span></span></span><span style="top:-3.23em;"><span class="pstrut" style="height:3em;"></span><span class="frac-line" style="border-bottom-width:0.04em;"></span></span><span style="top:-3.677em;"><span class="pstrut" style="height:3em;"></span><span class="mord"><span class="mord">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.686em;"><span></span></span></span></span></span><span class="mclose nulldelimiter"></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.8283em;"><span style="top:-1.8479em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">h</span><span class="mrel mtight">=</span><span class="mord mtight">1</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span><span style="top:-4.3em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0813em;">H</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.3021em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.05em;"><span style="top:-1.8557em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span><span class="mrel mtight">∈</span><span class="mord mathnormal mtight" style="margin-right:0.2222em;">V</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.4304em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">A</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.0448em;"><span style="top:-2.3987em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mpunct mtight">,</span><span class="mord mathnormal mtight">h</span><span class="mpunct mtight">,</span><span class="mord mathnormal mtight" style="margin-right:0.0572em;">j</span></span></span></span><span style="top:-3.2198em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mopen mtight">(</span><span class="mord mtight">ℓ</span><span class="mclose mtight">)</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.4374em;"><span></span></span></span></span></span></span><span class="mord">.</span></span></span></span></span></div>
+<p>其中 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>V</mi></mrow><annotation encoding="application/x-tex">V</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal" style="margin-right:0.2222em;">V</span></span></span></span> 是视觉 token 的位置集合。这个分数衡量该层分配给图像位置的注意力质量总和，没有识别“哪个图像区域一定是正确证据”。</p>
+<h3 id="section-7">第三步：选择总视觉注意力最大的连续窗口</h3>
+<p>给定长度 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi></mrow><annotation encoding="application/x-tex">k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span></span></span></span>，对区域内所有连续窗口求注意力总和，选择最大的一段：</p>
+<div class="math-display"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msubsup><mi>W</mi><mi>t</mi><mo>∗</mo></msubsup><mo>=</mo><mi>arg</mi><mo>⁡</mo><munder><mrow><mi>max</mi><mo>⁡</mo></mrow><mrow><mi>W</mi><mo>⊆</mo><mi>R</mi><mo separator="true">,</mo><mtext> </mtext><mi mathvariant="normal">∣</mi><mi>W</mi><mi mathvariant="normal">∣</mi><mo>=</mo><mi>k</mi></mrow></munder><munder><mo>∑</mo><mrow><mi mathvariant="normal">ℓ</mi><mo>∈</mo><mi>W</mi></mrow></munder><msubsup><mi>α</mi><mi>t</mi><mrow><mo stretchy="false">(</mo><mi mathvariant="normal">ℓ</mi><mo stretchy="false">)</mo></mrow></msubsup><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">W_t^*=\arg\max_{W\subseteq R,\,|W|=k}\sum_{\ell\in W}\alpha_t^{(\ell)}.</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.9857em;vertical-align:-0.247em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">W</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.7387em;"><span style="top:-2.453em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mbin mtight">∗</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.247em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.3795em;vertical-align:-1.3295em;"></span><span class="mop">ar<span style="margin-right:0.0139em;">g</span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.4306em;"><span style="top:-2.309em;margin-left:0em;"><span class="pstrut" style="height:3em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.1389em;">W</span><span class="mrel mtight">⊆</span><span class="mord mathnormal mtight" style="margin-right:0.0077em;">R</span><span class="mpunct mtight">,</span><span class="mspace mtight" style="margin-right:0.1952em;"></span><span class="mord mtight">∣</span><span class="mord mathnormal mtight" style="margin-right:0.1389em;">W</span><span class="mord mtight">∣</span><span class="mrel mtight">=</span><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span><span style="top:-3em;"><span class="pstrut" style="height:3em;"></span><span><span class="mop">max</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.966em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.05em;"><span style="top:-1.8479em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight">ℓ</span><span class="mrel mtight">∈</span><span class="mord mathnormal mtight" style="margin-right:0.1389em;">W</span></span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.3295em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0037em;">α</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.0448em;"><span style="top:-2.4542em;margin-left:-0.0037em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.2198em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mopen mtight">(</span><span class="mord mtight">ℓ</span><span class="mclose mtight">)</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2458em;"><span></span></span></span></span></span></span><span class="mord">.</span></span></span></span></span></div>
+<p>例如，Qwen3-VL-8B 有 36 层，可复用区域为第 8—35 层，默认窗口长度为 9。某一步可能选中第 13—21 层，下一步可以改变。这是连续的九层，不能理解为全模型中分数最高、位置任意的九层。</p>
+<h3 id="section-8">第四步：把倒数第二层的当前隐藏状态送回窗口</h3>
+<p>回送的输入是正常前向得到的<strong>倒数第二层隐藏状态</strong>，随后通过选中窗口，再接最后一层和输出头。假设窗口为 [13, 21]，核心路径是“第 35 层状态 → 第 13—21 层 → 第 36 层 → 下一 token”。它没有从第 13 层原来的状态重新开始，也没有再顺序执行第 22—35 层。</p>
+<p>这里复用的是已有层的参数和上下文。它无需重新训练，也没有调用裁图工具或重新编码更清晰的图像。</p>
+<h3 id="section-9">第五步：回看只改变本次预测，保留正常前向的长期缓存</h3>
+<p>附录 A 说明，持久化的 KV cache 来自正常前向；回看过程不把额外计算产生的 K、V 再写入其中。精炼后的隐藏状态用于本次下一 token 预测，生成的 token 会影响后续文本，但不会把临时回算当作额外的序列位置。</p>
+<p>我们还静态核对了 <a href="https://github.com/wuycM/Lobals/blob/f62ed125fe4c7eae80964dfe5aa53cdddc0de2b4/lmms_eval/models/simple/qwen3_vl_reforward_visual_attention_after_layer.py" target="_blank" rel="noopener noreferrer">官方 Qwen 实现</a>：正常前向先建立缓存；回看使用逐层的临时历史缓存，最终返回正常前向缓存。代码需要读取注意力，当前实现要求 eager attention。因此，这需要能访问内部层的开放权重模型运行环境，不能仅靠普通聊天 API 的提示词完成。本文未运行模型复现实验。</p>
+<h2 id="section-10">五、实验设计与结果：先看完整方法的成绩</h2>
+<h3 id="section-11">主实验：三种模型、六个基准和三种无需训练的对照</h3>
+<p>正文比较 <strong>Qwen3-VL-2B、Qwen3-VL-8B、InternVL3.5-14B</strong>，每种模型都有原始解码、VCD、PAI、VAF 与 Lobals。Lobals 的窗口长度依次为 <strong>3、9、9</strong>；采用确定性解码，温度为 0、top-p 为 1.0，硬件为 NVIDIA H200。</p>
+<p>任务分为三类：RealWorldQA、MMStar、MME 衡量通用图文理解；POPE 检查图中是否存在指定对象，主实验平均 MS-COCO 来源下 random、popular、adversarial 三个划分；MMHal-Bench 评估开放回答的正确性、信息量和幻觉；MMVP 检查容易混淆的视觉细节。</p>
+<p>除 MMHal-Bench 外使用 LMMS-EVAL。论文称 MMHal 由 <strong>GPT-5.5 接收图像并评分</strong>，所以这是自动评价，不能写成人类评审。论文没有逐项列出实际评测样本数与有效裁判数，下表保留原指标，不把百分比擅自换算成错误例数。</p>
+<p>先看每个骨干由原始解码切换到 Lobals 的结果。除幻觉率越低越好，其余均越高越好。</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
 <tr>
-<th>模型</th>
-<th>方法</th>
+<th>模型，Base → Lobals</th>
 <th style="text-align:right">RealWorldQA</th>
 <th style="text-align:right">MMStar</th>
 <th style="text-align:right">MME</th>
 <th style="text-align:right">POPE</th>
-<th style="text-align:right">MMHal</th>
+<th style="text-align:right">MMHal 分数</th>
+<th style="text-align:right">MMHal 幻觉率</th>
 <th style="text-align:right">MMVP</th>
-<th style="text-align:right">平均</th>
 </tr>
 </thead>
 <tbody>
 <tr>
 <td>Qwen3-VL-2B</td>
-<td>Base</td>
-<td style="text-align:right">63.92</td>
-<td style="text-align:right">53.46</td>
-<td style="text-align:right">2019.80</td>
-<td style="text-align:right">89.96</td>
-<td style="text-align:right">3.58</td>
-<td style="text-align:right">44.21%</td>
-<td style="text-align:right">68.47</td>
-</tr>
-<tr>
-<td></td>
-<td>Lobals</td>
-<td style="text-align:right"><strong>64.71</strong></td>
-<td style="text-align:right">54.64</td>
-<td style="text-align:right"><strong>2032.10</strong></td>
-<td style="text-align:right"><strong>89.97</strong></td>
-<td style="text-align:right"><strong>3.93</strong></td>
-<td style="text-align:right">35.53%</td>
-<td style="text-align:right"><strong>70.29</strong></td>
+<td style="text-align:right">63.92 → 64.71</td>
+<td style="text-align:right">53.46 → 54.64</td>
+<td style="text-align:right">2019.80 → 2032.10</td>
+<td style="text-align:right">89.96 → 89.97</td>
+<td style="text-align:right">3.58 → 3.93</td>
+<td style="text-align:right">44.21% → 35.53%</td>
+<td style="text-align:right">71.67 → 74.33</td>
 </tr>
 <tr>
 <td>Qwen3-VL-8B</td>
-<td>Base</td>
-<td style="text-align:right">69.02</td>
-<td style="text-align:right">63.59</td>
-<td style="text-align:right">2368.80</td>
-<td style="text-align:right">88.90</td>
-<td style="text-align:right">4.53</td>
-<td style="text-align:right">30.53%</td>
-<td style="text-align:right">76.77</td>
-</tr>
-<tr>
-<td></td>
-<td>Lobals</td>
-<td style="text-align:right">69.93</td>
-<td style="text-align:right">64.22</td>
-<td style="text-align:right"><strong>2409.30</strong></td>
-<td style="text-align:right">89.26</td>
-<td style="text-align:right">4.62</td>
-<td style="text-align:right"><strong>29.47%</strong></td>
-<td style="text-align:right"><strong>78.13</strong></td>
+<td style="text-align:right">69.02 → 69.93</td>
+<td style="text-align:right">63.59 → 64.22</td>
+<td style="text-align:right">2368.80 → 2409.30</td>
+<td style="text-align:right">88.90 → 89.26</td>
+<td style="text-align:right">4.53 → 4.62</td>
+<td style="text-align:right">30.53% → 29.47%</td>
+<td style="text-align:right">79.00 → 82.33</td>
 </tr>
 <tr>
 <td>InternVL3.5-14B</td>
-<td>Base</td>
-<td style="text-align:right">69.02</td>
-<td style="text-align:right">67.03</td>
-<td style="text-align:right">2379.20</td>
-<td style="text-align:right">85.88</td>
-<td style="text-align:right">4.25</td>
-<td style="text-align:right">23.96%</td>
-<td style="text-align:right">76.40</td>
-</tr>
-<tr>
-<td></td>
-<td>Lobals</td>
-<td style="text-align:right">69.93</td>
-<td style="text-align:right">67.09</td>
-<td style="text-align:right"><strong>2389.40</strong></td>
-<td style="text-align:right">85.99</td>
-<td style="text-align:right"><strong>4.30</strong></td>
-<td style="text-align:right">21.88%</td>
-<td style="text-align:right"><strong>76.78</strong></td>
+<td style="text-align:right">69.02 → 69.93</td>
+<td style="text-align:right">67.03 → 67.09</td>
+<td style="text-align:right">2379.20 → 2389.40</td>
+<td style="text-align:right">85.88 → 85.99</td>
+<td style="text-align:right">4.25 → 4.30</td>
+<td style="text-align:right">23.96% → 21.88%</td>
+<td style="text-align:right">80.67 → 80.67</td>
 </tr>
 </tbody>
-</table></div><p>表中 MMHal 的数值是归一化后的分数，百分号指标按各基准定义读取；POPE 和 MMVP 是越高越好，MMHal 的 Hall. Rate 是越低越好。Lobals 在三个 backbone 上都获得最佳或并列最佳平均分，并且相对对应 Base 没有报告指标下降；但它不是每个单项都提升，例如 Qwen3-VL-2B 的 MMVP 从 44.21% 降为 35.53%。因此更准确的结论是<strong>整体更稳定、更有竞争力</strong>，而不是所有视觉任务都单调变好。</p>
-<h3 id="section-10">机制消融：额外计算本身有用，但视觉引导更稳</h3>
-<p>在 Qwen3-VL-8B 的 POPE 上，固定选窗口起点、中点、终点、随机窗口和视觉引导窗口，准确率/F1 分别为：</p>
+</table></div><p><em>来源：原论文 Table 2，PDF 第 6 页。准确率按百分制列示，MME 和 MMHal 分数保留原量纲。</em></p>
+<p>三种骨干的所有所报告指标都改善或持平，但提升大小不同：2B 的 MMHal 幻觉率下降 <strong>8.68 个百分点</strong>，而 POPE 只增加 <strong>0.01 个百分点</strong>；InternVL 的 MMVP 完全持平。这体现了当前测试中的一致方向，不能据此宣称每项变化都具有统计显著性，原表没有相应区间或检验。</p>
+<p>再看与其他完整方法的比较。作者将 MME 除以 2800、MMHal 分数除以 6，统一成百分制后，与另外四项成绩求六项平均；<strong>幻觉率没有作为第七项计入平均</strong>。我们用原表数值复算，能复现其四舍五入结果。</p>
 <div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
 <tr>
-<th>选择策略</th>
-<th style="text-align:right">Accuracy</th>
-<th style="text-align:right">F1</th>
+<th>方法</th>
+<th style="text-align:right">Qwen3-VL-2B 平均</th>
+<th style="text-align:right">Qwen3-VL-8B 平均</th>
+<th style="text-align:right">InternVL3.5-14B 平均</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Start</td>
+<td>Base</td>
+<td style="text-align:right">68.47</td>
+<td style="text-align:right">76.77</td>
+<td style="text-align:right">76.40</td>
+</tr>
+<tr>
+<td>VCD</td>
+<td style="text-align:right">70.29</td>
+<td style="text-align:right">78.04</td>
+<td style="text-align:right">76.46</td>
+</tr>
+<tr>
+<td>PAI</td>
+<td style="text-align:right">68.53</td>
+<td style="text-align:right">76.83</td>
+<td style="text-align:right">75.60</td>
+</tr>
+<tr>
+<td>VAF</td>
+<td style="text-align:right">69.29</td>
+<td style="text-align:right">77.75</td>
+<td style="text-align:right">76.02</td>
+</tr>
+<tr>
+<td>Lobals</td>
+<td style="text-align:right">70.29</td>
+<td style="text-align:right">78.13</td>
+<td style="text-align:right">76.78</td>
+</tr>
+</tbody>
+</table></div><p>Lobals 在 2B 上与 VCD 并列，8B 和 InternVL 平均值最高；相对 Base 分别增加 <strong>1.82、1.36、0.38 分</strong>。这是跨任务归一化汇总分，不是所有样本合并后的成功率，也没有包含运行成本。</p>
+<p>单项仍有更强对照。例如 2B 的 MMVP，VAF 为 <strong>78.33</strong>，Lobals 为 <strong>74.33</strong>；8B 的 MMHal 幻觉率，VAF 为 <strong>26.04%</strong>，Lobals 为 <strong>29.47%</strong>。Lobals 的特点是这些设置下的综合折中与未出现相对 Base 的退化，而非逐项第一。</p>
+<h3 id="section-12">复现口径：论文与当前公开评分脚本还有一处待核对</h3>
+<p>论文附录 A 说 MMHal 裁判收到图像，但所核对提交中的 <a href="https://github.com/wuycM/Lobals/blob/f62ed125fe4c7eae80964dfe5aa53cdddc0de2b4/lmms_eval/tasks/mmhal_bench/utils.py" target="_blank" rel="noopener noreferrer">MMHal 评分函数</a>构造的是文本消息，包含对象描述、问题、参考答案和模型回答，没有在该请求中附图。它还会排除解析失败的评分，再计算有效样本的均值与幻觉率。</p>
+<p>这不说明论文一定使用了这个脚本，却意味着<strong>当前公开实现本身不足以确认论文所述带图裁判协议</strong>。复现时应取得实际评分脚本、裁判版本、有效评分数和逐例日志，再比较表中结果；不能混用不同评分协议。</p>
+<h3 id="section-13">消融：按视觉注意力选窗口有多大贡献</h3>
+<p>在 Qwen3-VL-8B / POPE 上，作者比较相同长度的窗口选择方式。随机窗口结果是三次运行平均，其余按所列策略执行。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
+<tr>
+<th>窗口策略</th>
+<th style="text-align:right">Accuracy ↑</th>
+<th style="text-align:right">F1 ↑</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>固定起始段</td>
 <td style="text-align:right">89.08</td>
 <td style="text-align:right">88.44</td>
 </tr>
 <tr>
-<td>Middle</td>
+<td>固定中间段</td>
 <td style="text-align:right">89.01</td>
 <td style="text-align:right">88.45</td>
 </tr>
 <tr>
-<td>End</td>
+<td>固定末尾段</td>
 <td style="text-align:right">88.26</td>
 <td style="text-align:right">87.32</td>
 </tr>
 <tr>
-<td>Random</td>
+<td>随机窗口</td>
 <td style="text-align:right">89.17</td>
 <td style="text-align:right">88.63</td>
 </tr>
 <tr>
-<td>Visually grounded（Lobals）</td>
-<td style="text-align:right"><strong>89.26</strong></td>
-<td style="text-align:right"><strong>88.75</strong></td>
+<td>视觉注意力选择</td>
+<td style="text-align:right">89.26</td>
+<td style="text-align:right">88.75</td>
 </tr>
 </tbody>
-</table></div><p>跨三个模型和三个基准的九个设置中，Lobals 有 <strong>8 个</strong>超过随机窗口，且从未低于对应 Base；随机窗口则会让 Qwen3-VL-2B 在 RealWorldQA 和 POPE 上下降。这说明“在稳定带内多算一次”可能已经带来机会，但按视觉证据分配额外计算更可靠。</p>
-<h3 id="section-11">案例与注意力分析：回看如何减少视觉幻觉</h3>
-<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/globals/case-study-qwen.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/globals/case-study-qwen.png" alt="Lobals 的视觉问答案例" loading="lazy" decoding="async"></a><figcaption>图 3 · 两个 MMHal-Bench 案例：Lobals 将牡蛎计数从 6 修正为 5，并避免把阴天无依据地推断为下雨。来源：原论文 Figure 4，PDF 第 7 页；原图渲染。</figcaption></figure>
-<p>在牡蛎计数案例中，Qwen3-VL-8B 基线数出 6 个，Lobals 数出 5 个并逐个按位置说明；在天气案例中，Qwen3-VL-2B 基线在“阴天”之外添加“可能下雨”，Lobals 更保守地停留在图中可见的阴云和漫射光线。这些是定性案例，不是额外的总体成功率。</p>
-<p>注意力分析给出一个与机制一致的线索：Qwen3-VL-8B 的回看窗口 R13–R21 中，首 token 平均 attention 降到 <strong>15.6%</strong>，视觉 token attention 升到 <strong>51.7%</strong>。但作者明确提醒，attention 不是视觉 grounding 的因果测量，因此这里只能作为相关性证据。</p>
-<h3 id="section-12">效率与窗口长度：增益需要付出额外计算</h3>
-<p>Qwen3-VL-8B 有 36 层，主实验窗口 (k=9)。因为每个 token 需要额外回看 (k+1) 层，层级计算量约为 ((36+10)/36\approx1.28) 倍。H200 上 MMHal-Bench 的端到端延迟从 <strong>2.53 s</strong> 增至 <strong>4.30 s</strong>（1.70×），输出吞吐从 <strong>40.08</strong> 降到 <strong>25.56 token/s</strong>，即保留基线的 63.8%。窗口更长不保证更好：Qwen3-VL-2B 在 (k=3) 最佳，Qwen3-VL-8B 在 (k=9) 更好，最优值依模型而变。</p>
-<h2 id="section-13">六、我们自己的思考</h2>
-<h3 id="section-14">课题思考：这个领域在研究什么</h3>
-<p>这项工作属于测试时计算扩展：模型参数固定，但推理路径可以根据输入重新分配。它把“多想一会儿”具体化为对隐藏状态的局部重算，并将视觉理解问题连接到 Transformer 的层级功能结构。更一般地说，研究重点正在从是否拥有能力，转向如何在每个样本上把有限计算放到最需要的位置。</p>
-<h3 id="section-15">局限问题思考：目前还存在哪些问题</h3>
-<p>第一，视觉 attention ratio 是启发式指标，未必等于模型真正依赖的视觉证据；选中的窗口可能不是最优。第二，稳定带的起点依赖 attention sink，而未来架构可能弱化或消除这种模式。第三，主实验只有三个开源 backbone，且窗口长度和稳定区域需要按模型设定，跨架构自动迁移尚未解决。第四，平均分提升通常是小幅的，同时延迟增加 1.70×；如果任务更偏语言或输出很长，额外回看是否值得需要重新计算。</p>
-<h3 id="section-16">解决方案思考：这些问题有哪些解决方向</h3>
-<p>可以用梯度、遮挡、因果干预或多信号集成来选择窗口，检验“视觉相关”是否真的带来答案因果改善，而不只看 attention。稳定区域可以通过流畅性、隐状态相似度和输出一致性联合估计，并在新模型上自动校准。实验上应加入更多视觉编码器、架构和规模，报告每个任务的增益分布，而不只给平均分。最后，可以按 token 难度自适应决定是否回看、回看多长，并把准确率—幻觉—延迟画成 Pareto 曲线。</p>
-<p><strong>一句话总结：</strong> Lobals 不是让 MLLM 生成更长的文字，而是在生成过程中把隐状态送回“最看图”的中间层窗口再算一次；它在多个基准上带来稳定但并非全面的提升，代价是可控却真实存在的推理延迟。</p>
-<p><strong>参考：</strong> <a href="https://arxiv.org/abs/2611.30480" target="_blank" rel="noopener noreferrer">arXiv 论文</a>、<a href="https://arxiv.org/html/2611.30480" target="_blank" rel="noopener noreferrer">HTML 全文</a>、<a href="https://github.com/wuycM/Lobals" target="_blank" rel="noopener noreferrer">官方代码</a>。</p>
-</article><div class="article-note">整理自既有科研与阅读笔记。文献结果按原文设置理解，与笔记中的分析、建议及示例区分阅读。</div></div><aside class="article-toc" aria-label="本文目录"><h2>本文目录</h2><ol><li><a href="#section-1">一、课题解读：视觉理解为什么需要“再看一遍”</a></li><li><a href="#section-2">二、相关文献解读：从 token 推理到 latent computation</a></li><li><a href="#section-3">三、研究问题解读：本文究竟要验证什么</a></li><li><a href="#section-4">四、方法解读：从稳定层带到 Lobals 解码</a></li><li><a href="#section-8">五、实验设计与结果：增益来自哪里，代价是多少</a></li><li><a href="#section-13">六、我们自己的思考</a></li></ol><a href="../">← Blog</a></aside></div><section class="related-writing"><h2>继续阅读</h2><a href="../gameasgbench/"><span>论文阅读</span><strong>GameASG-Bench：游戏生成 Agent 真的交付了完整行为吗？</strong><i aria-hidden="true">↗</i></a><a href="../visionweave/"><span>论文阅读</span><strong>VisionWeave：让多模态模型学习哪里值得细看</strong><i aria-hidden="true">↗</i></a><a href="../vharness/"><span>论文阅读</span><strong>VHarness：把视觉判断做成编程 Agent 可以调用的工具</strong><i aria-hidden="true">↗</i></a></section></main><footer class="site-footer"><p>© 2026 Linhao Wang <span class="footer-divider">/</span> <span class="lang-zh">更新于 2026 年 11 月</span><span class="lang-en" lang="en">Updated November 2026</span><br><span class="template-credit"><a class="" href="https://github.com/wzsyyh/luka-homepage-template" target="_blank" rel="noopener noreferrer">Luka Homepage Template<span aria-hidden="true"> ↗</span></a> by Yuheng Yang</span></p></footer><script src="../../assets/js/homepage.js"></script><script src="../../assets/js/article.js"></script><script src="../../assets/js/reading-comments.js" defer></script><script src="https://hypothes.is/embed.js" async></script></body></html>
+</table></div><p><em>来源：Table 3，PDF 第 6 页。Base 的 Accuracy 为 88.90。</em></p>
+<p>视觉选择最好，但比随机只高 <strong>0.09 个百分点</strong>。Table 4 的九组比较中，它有八组优于随机；例外是 8B 的 MME，随机为 <strong>2416.61</strong>，Lobals 为 <strong>2409.30</strong>。附录 Table 6 进一步表明固定或随机窗口可能退化，例如 2B 固定末段使 RealWorldQA 从 <strong>63.92 降至 56.99</strong>。</p>
+<p>这些对照支持两层判断：可复用区域本身提供了额外计算的机会；视觉注意力选择在所测设置里减少了不合适分配，但其优势并非每项都大，也未被统计检验确认为普遍成立。</p>
+<h3 id="section-14">窗口长度与机制：多回算不保证持续变好</h3>
+<p>作者在 POPE-GQA 上测试窗口长度，Qwen 2B 在 <strong>k = 3</strong>、8B 在 <strong>k = 9</strong>附近最好，继续加长没有单调收益。这也意味着不能直接把“更多潜在计算”理解成无限可扩展的性能增长；文中没有清晰交代独立调参集及全部选择流程。</p>
+<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/globals/revisit-attention.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/globals/revisit-attention.png" alt="正常前向、窗口回算及最终层的注意力分配" loading="lazy" decoding="async"></a><figcaption>图 3 · 原论文 Figure 6，PDF 第 8 页。R13—R21 是回算层，粉色曲线对应视觉 tokens，蓝色对应首 token。回算期间视觉注意力增加，但最后一层又下降。原始矢量图转为 PNG，未改绘。</figcaption></figure>
+<p>该分析中，回算窗口对首 token 的平均注意力降至 <strong>15.6%</strong>，对视觉 token 增至 <strong>51.7%</strong>。这与重新读取图像信息的解释一致，但作者也明确指出：注意力比例不是视觉 grounding 的因果度量。图中变化不能单独证明“看对了关键区域”，更不能替代前面的任务实验。</p>
+<p>附录还在 LLaVA-NeXT-13B 上报告补充结果，例如 RealWorldQA <strong>55.82 → 57.78</strong>、POPE <strong>86.92 → 88.20</strong>，拓展了骨干范围；TextVQA 和 Mantis-Eval 各 50 个样本的补充检查只支持生成仍流畅，没有证明 OCR 或多图理解准确率提高。</p>
+<h3 id="section-15">案例：计数修正与更克制的推断</h3>
+<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/globals/case-study-qwen.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/globals/case-study-qwen.png" alt="Lobals 对牡蛎计数和天气问题的回答案例" loading="lazy" decoding="async"></a><figcaption>图 4 · 原论文 Figure 4，PDF 第 7 页。上方比较牡蛎数量，下方比较天气描述。这是两个选取的定性案例，不能用来估计整体成功率。保留原论文图示，未改绘。</figcaption></figure>
+<p>在计数案例中，8B 基线回答六只，并补出一只背景中的牡蛎；Lobals 回答五只，按空间位置列举。天气案例中，2B 基线在观察到阴天后继续推断“可能下雨”，Lobals 去掉了这一推断，但仍写了“可能较冷”。因此，该例展示的是减少一项无充分依据的推断，不能据此声称消除了所有推测。</p>
+<h3 id="section-16">成本：约 28% 的层级计算增量对应更大的实际延迟</h3>
+<p>实现先完成正常前向，再执行选中窗口和其后的最终层。每个 token 因而增加约 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi><mo>+</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">k+1</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7778em;vertical-align:-0.0833em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span> 次层计算。Qwen3-VL-8B 的层数为 36，k 为 9，作者估算层计算量为 <strong>46 / 36 ≈ 1.28 倍</strong>。这不是总 FLOPs 或端到端延迟的精确模型。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
+<tr>
+<th>Qwen3-VL-8B / MMHal / H200</th>
+<th style="text-align:right">每样本延迟，秒 ↓</th>
+<th style="text-align:right">输出 tokens/s ↑</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Base</td>
+<td style="text-align:right">2.53</td>
+<td style="text-align:right">40.08</td>
+</tr>
+<tr>
+<td>Lobals</td>
+<td style="text-align:right">4.30</td>
+<td style="text-align:right">25.56</td>
+</tr>
+</tbody>
+</table></div><p><em>来源：Table 5，PDF 第 12 页。</em></p>
+<p>实际每样本延迟约 <strong>1.70 倍</strong>，吞吐保留约 <strong>63.8%</strong>。读取注意力、临时缓存、实现方式与输出长度等都可能影响实测值；论文没有逐项分解额外时间，因此不能把原因全部归给某一个环节。部署时需要同时比较质量、延迟和显存，也需要等时延或等成本对照。</p>
+<h2 id="section-17">六、我们自己的思考</h2>
+<h3 id="section-18">课题思考：这个领域在研究什么</h3>
+<p>这项工作把“推理预算放在哪里”推进到了网络内部。对于已经形成的图文表示，重新安排层计算可能改变证据使用。它让模型深度成为推理时可以调节的变量，也提醒我们区分“能写出解释”与“充分利用视觉信息”。</p>
+<h3 id="section-19">局限问题思考：目前还存在哪些问题</h3>
+<p>第一，流畅性定义的稳定区域没有保证语义不变，视觉注意力最大也没有保证证据最相关。第二，所报告增益常较小，缺乏区间、配对显著性和明确的独立调参说明；MMHal 的公开评分协议也需要核对。第三，额外延迟明显，尚不知道与同预算下的更高分辨率、局部放大或其他解码方法相比是否划算。</p>
+<h3 id="section-20">解决方案思考：这些问题有哪些解决方向</h3>
+<p>对应第一点，可以遮挡真正的目标区域、替换无关背景，并检查回算带来的收益是否随相关证据消失；再比较视觉注意力与更直接的因果选择信号。对应第二点，应固定独立验证集选择窗口，公布逐例结果、有效裁判数与协议，在测试集做配对分析和人工抽查。对应第三点，可以研究仅对不确定的 token 触发回算，并用相同端到端预算比较重算、裁图、提高分辨率和额外候选生成，分别报告效果与失败类型。这些是我们的验证设想。</p>
+<p><em>依据：15 页论文 PDF，与 <a href="https://arxiv.org/abs/2611.30480v1" target="_blank" rel="noopener noreferrer">arXiv v1</a>核对；补充静态阅读官方代码提交 f62ed125fe4c7eae80964dfe5aa53cdddc0de2b4。图 1—3 对应原论文 Figures 1、2、6，归 Chen Yang、Zheng Fang、Wenqi Fan、Jun Xia 所有，按 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>引用，原图仅转为 PNG。表格保留原文结果，额外差值和平均口径复算为本文分析。</em></p>
+</article><div class="article-note">整理自既有科研与阅读笔记。文献结果按原文设置理解，与笔记中的分析、建议及示例区分阅读。</div></div><aside class="article-toc" aria-label="本文目录"><h2>本文目录</h2><ol><li><a href="#section-1">一、课题解读：让模型在回答前更充分地看图</a></li><li><a href="#section-2">二、相关文献解读：额外计算究竟改在哪里</a></li><li><a href="#section-3">三、研究问题解读：复用哪里，怎样选择，代价多少</a></li><li><a href="#section-4">四、方法解读：先确定可复用区域，再逐 token 回看</a></li><li><a href="#section-10">五、实验设计与结果：先看完整方法的成绩</a></li><li><a href="#section-17">六、我们自己的思考</a></li></ol><a href="../">← Blog</a></aside></div><section class="related-writing"><h2>继续阅读</h2><a href="../gameasgbench/"><span>论文阅读</span><strong>GameASG-Bench：游戏生成 Agent 真的交付了完整行为吗？</strong><i aria-hidden="true">↗</i></a><a href="../visionweave/"><span>论文阅读</span><strong>VisionWeave：让多模态模型学习哪里值得细看</strong><i aria-hidden="true">↗</i></a><a href="../vharness/"><span>论文阅读</span><strong>VHarness：把视觉判断做成编程 Agent 可以调用的工具</strong><i aria-hidden="true">↗</i></a></section></main><footer class="site-footer"><p>© 2026 Linhao Wang <span class="footer-divider">/</span> <span class="lang-zh">更新于 2026 年 11 月</span><span class="lang-en" lang="en">Updated November 2026</span><br><span class="template-credit"><a class="" href="https://github.com/wzsyyh/luka-homepage-template" target="_blank" rel="noopener noreferrer">Luka Homepage Template<span aria-hidden="true"> ↗</span></a> by Yuheng Yang</span></p></footer><script src="../../assets/js/homepage.js"></script><script src="../../assets/js/article.js"></script><script src="../../assets/js/reading-comments.js" defer></script><script src="https://hypothes.is/embed.js" async></script></body></html>

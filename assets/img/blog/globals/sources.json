@@ -1,11 +1,63 @@
 {
-  "slug": "globals",
-  "license": "Paper source distributed with arXiv submission; paper states CC BY 4.0.",
+  "paper": "Test-Time Latent Computation to Improve Visual Perception in Multimodal Large Language Models",
+  "authors": [
+    "Chen Yang",
+    "Zheng Fang",
+    "Wenqi Fan",
+    "Jun Xia"
+  ],
+  "version": "arXiv:2611.30480v1",
+  "source_url": "https://arxiv.org/abs/2611.30480v1",
+  "license": "CC BY 4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "input_pdf_sha256": "c505eb526a83567943d345f7ffe1928f78924eb3c5bb532a866b4873cfe3fb32",
   "figures": [
-    {"file": "overview.png", "source": "arXiv 2611.30480v1 source figure/overview.pdf (paper Figure 1), rendered at 160 dpi."},
-    {"file": "fluency-analysis.png", "source": "arXiv 2611.30480v1 source figure/fluency-analysis-0804.pdf (paper Figure 2), rendered at 160 dpi."},
-    {"file": "revisit-attention.png", "source": "arXiv 2611.30480v1 source figure/revist-attention.pdf (paper Figure 6), rendered at 160 dpi."},
-    {"file": "window-length.png", "source": "arXiv 2611.30480v1 source figure/k-sensitive-qwen.pdf (paper Figure 5), rendered at 160 dpi."},
-    {"file": "case-study-qwen.png", "source": "arXiv 2611.30480v1 source figure/case-study-qwen.pdf (paper Figure 4), rendered at 160 dpi."}
-  ]
+    {
+      "file": "overview.png",
+      "original_figure": 1,
+      "pdf_page": 2,
+      "source_asset": "figure/overview.pdf",
+      "source_asset_sha256": "cb486cbd46f11fe69c4c33f4c09ca5651e744935c82f8b2629aedd645559d0b6",
+      "transformation": "Original author vector figure rendered to 2400-pixel-width PNG. No crop, redraw, relabeling, or data changes."
+    },
+    {
+      "file": "fluency-analysis.png",
+      "original_figure": 2,
+      "pdf_page": 3,
+      "source_asset": "figure/fluency-analysis-0804.pdf",
+      "source_asset_sha256": "7a9b43046b06c840e10dc6f7b8d1734c2647c726c1f37a2441b86e3c9b6ad38f",
+      "transformation": "Original author vector figure rendered to 2400-pixel-width PNG. No crop, redraw, relabeling, or data changes."
+    },
+    {
+      "file": "revisit-attention.png",
+      "original_figure": 6,
+      "pdf_page": 8,
+      "source_asset": "figure/revist-attention.pdf",
+      "source_asset_sha256": "d7a04c00708204c3af573fe8d6cb1d9388362ac8379ffad5b8c77cfd1a10b2bd",
+      "transformation": "Original author vector figure rendered to 2400-pixel-width PNG. No crop, redraw, relabeling, or data changes."
+    },
+    {
+      "file": "case-study-qwen.png",
+      "original_figure": 4,
+      "pdf_page": 7,
+      "source_asset": "figure/case-study-qwen.pdf",
+      "source_asset_sha256": "7d3fb2e59b4e9a5af5aa07a74b8af2562bd699a6d1a98b08e546090ea424f73b",
+      "transformation": "Retained original figure from the existing article; author vector asset is recorded for provenance."
+    },
+    {
+      "file": "window-length.png",
+      "original_figure": 5,
+      "pdf_page": 8,
+      "source_asset": "figure/k-sensitive-qwen.pdf",
+      "source_asset_sha256": "bd5544364a8aa69d00d4bd86b8efd2dc657e81a558c8985ee808aef8056e7d8f",
+      "transformation": "Retained original figure from the existing article; author vector asset is recorded for provenance."
+    }
+  ],
+  "code_commit": "f62ed125fe4c7eae80964dfe5aa53cdddc0de2b4",
+  "verification_notes": [
+    "Matched original Figures 1, 2 and 6 to the user-supplied PDF pages.",
+    "MMHal implementation utils.py _judge_once contains a text-only user message in this commit, whereas paper Appendix A describes image-conditioned GPT-5.5 judging. Actual experimental scoring protocol remains to be reconciled.",
+    "Main benchmark evaluated counts and valid-judge counts were not inferred from nominal benchmark sizes."
+  ],
+  "slug": "globals"
 }

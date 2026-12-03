@@ -1,126 +1,186 @@
-Many vision-language models do not literally fail to see an image; during the later part of decoding, they gradually shift attention from visual tokens toward language output. The result can be a wrong count, an unsupported inference such as “it may be raining,” or a fluent answer that is no longer grounded in the image. **Test-Time Latent Computation to Improve Visual Perception in Multimodal Large Language Models** asks whether we can make the model compute again in a visually relevant hidden-state region at test time, without training new parameters or adding external tools.
+A model that counts five oysters as six may have failed to use visual information already available to it. This paper puts extra inference computation inside the network: it executes a previously trained Transformer window again, giving the current hidden state another opportunity to read visual evidence.
 
-This post reads [Test-Time Latent Computation to Improve Visual Perception in Multimodal Large Language Models](https://arxiv.org/abs/2611.30480) by Chen Yang, Zheng Fang, Wenqi Fan, and Jun Xia (arXiv v1, 23 Nov 2026). The paper proposes the training-free **Lobals (Look Back in the Latent Space)** decoder and releases [implementation code](https://github.com/wuycM/Lobals).
+This reading covers **Test-Time Latent Computation to Improve Visual Perception in Multimodal Large Language Models**, by Chen Yang, Zheng Fang, Wenqi Fan, and Jun Xia. Our primary source is the 15-page paper PDF, corresponding to [arXiv v1, November 23, 2026](https://arxiv.org/abs/2611.30480v1). The method is **Lobals: Look Back in the Latent Space**. It updates no weights but changes the inference execution path and adds computation and latency.
 
-## 1. Topic: why visual understanding may need a second look
+## 1. Topic: using visual evidence more fully before answering
 
-An MLLM encodes an image into visual tokens, combines them with text tokens, and processes the sequence through Transformer layers before producing an answer. Shallow layers tend to aggregate visual information, middle layers perform cross-modal integration, and deeper layers become increasingly output-oriented. If the model relies on language patterns too early, a fluent answer may drift away from the image.
+Typical multimodal models encode images into visual tokens and feed them into a language model alongside the question. During generation, the current token's hidden state reads image and context information through attention, progressively forming the next-token prediction.
 
-This is especially visible in counting, spatial relations, fine-grained recognition, and visual hallucination. Test-time scaling need not only generate a longer reasoning trace. It can also add computation in **latent space**: preserve the current semantic state, re-run a layer window that is strongly interacting with the image, and then continue decoding.
+At least two failures are possible: the visual encoder may discard a critical detail, or the answer-generation process may underuse detail retained in the representation. The former may require a better encoder, higher resolution, or a crop; the latter motivates changing how existing representations are processed.
 
-## 2. Related work: from token reasoning to latent computation
+The question is: **with weights and input images fixed, can targeted internal computation make answers depend more on actual visual evidence?** Extra computation can generate more text or repeatedly transform hidden states. The latter increases effective computational depth without first producing a readable reasoning trace.
 
-| Direction | Main idea | Relation to Lobals |
+It does not automatically increase image resolution or recover information the encoder has already discarded. Task outcomes and mechanism analyses must establish which failures it addresses.
+
+## 2. Related work: where does the intervention happen?
+
+| Work | Main idea | Difference from Lobals |
 | --- | --- | --- |
-| Layer-wise representation analysis | Study how semantics and predictions emerge with depth | Motivates treating layers as functionally non-uniform |
-| Trained recurrent computation | Add effective depth through shared or looped Transformer blocks | Lobals adds latent computation without parameter updates or training |
-| Training-free depth adaptation | Skip or repeat contiguous blocks in a frozen model | Lobals places repetition in the visually grounded window |
-| Visual-hallucination mitigation | Amplify visual tokens or use contrastive decoding | Lobals reopens a visual-interaction region instead of editing attention weights |
+| [VCD](https://arxiv.org/abs/2311.16922) | Contrast output distributions under original and distorted images to reduce language-prior dependence | Operates through contrasting output distributions |
+| [PAI](https://arxiv.org/abs/2407.21771) | Amplify image-token attention and use differences between text-only and multimodal predictions to reduce text inertia | Directly intervenes on attention and decoding distributions |
+| [ClearSight / VAF](https://arxiv.org/abs/2503.13107) | Strengthen visual signals in middle-layer visual perception heads | Selectively adjusts visual attention |
 
-The distinction is therefore not simply “repeat some layers.” Lobals first identifies a **stable reusable band** that does not disrupt normal language generation, then selects a window inside it from visual-token attention at every decoding step.
+These methods share a concern about image use. Lobals intervenes in **layer execution order**: attention selects an existing window, through which the current hidden state is processed again. Attention guides selection, but the method does not directly multiply visual attention weights by an enhancement coefficient.
 
-## 3. Research questions: what does the paper test?
+The paper also follows recurrent-layer and latent-reasoning research in language models. Some approaches train recurrent structures; others investigate direct reuse of frozen layers. Lobals extends this question to multimodal models and adds visually guided window selection.
 
-Our reading organizes the questions as follows:
+## 3. Questions: where to revisit, how to select, and at what cost?
 
-1. Do MLLMs contain contiguous layer regions that can be safely re-forwarded, and how can their boundaries be found?
-2. Is selecting a window by visual-token attention more reliable than fixed or random repetition?
-3. Can this extra latent computation improve general multimodal understanding, hallucination mitigation, and vision-centric tasks together?
-4. Is the gain worth the latency, and how sensitive is it to the window length?
+We organize the paper around three questions; these are our reading synthesis.
 
-## 4. Method: from stable layers to Lobals decoding
+1. **Which layers tolerate repeated execution without disrupting generation?** Returning a later hidden state to earlier layers changes their input distribution and can cause garbled or repetitive output.
+2. **Where within a reusable region should extra computation go?** Does visual-attention-guided selection outperform arbitrary windows?
+3. **Does the complete method improve tasks, and are gains worth the cost?** Overall comparisons should precede window ablations, attention analysis, and runtime measurements.
 
-![Lobals latent-space revisit](../assets/img/blog/globals/overview.png "Figure 1 · A normal pass traverses the stack once. Lobals feeds the hidden state at the end of a reusable band back into one window, then continues to the output layers. Source: original Figure 1, PDF page 3; rendered from the source figure.")
+## 4. Method: establish a reusable region, then revisit per token
 
-### Step 1: find a reusable band with fluency checks
+![Standard forward computation versus latent-space revisit](../assets/img/blog/globals/overview.png "Figure 1. Original Figure 1, PDF page 2. Purple marks the reusable region; orange marks the selected window. After normal computation, the penultimate-layer state returns to the window start; the refined state then enters the final layer. Rendered from the authors' original vector figure without redrawing.")
 
-The authors use 500 COCO images and the prompt “Describe the image” on Qwen3-VL-2B/8B/32B and InternVL3.5-14B. For each candidate range, they feed a hidden state after one layer back into an earlier start layer, re-run a contiguous block, and resume normal decoding. Repetition, garbling, or other non-fluent output on any sample marks that range as disruptive.
+### Step 1: establish each model's reusable layer interval
 
-The resulting stable regions are **[4, 27]** for Qwen3-VL-2B, **[8, 35]** for Qwen3-VL-8B, **[8, 63]** for Qwen3-VL-32B, and **[8, 39]** for InternVL3.5-14B. The start usually coincides with the first attention-sink layer, while the endpoint is the penultimate layer; the final layer is more directly tied to logits and is easier to perturb.
+For each model, the authors sample **500 COCO images**, request image descriptions, and test start–end revisit combinations. **GPT-5.1 judges linguistic fluency**. A combination is considered disruptive if any sampled output is non-fluent.
 
-![Fluency analysis across MLLMs](../assets/img/blog/globals/fluency-analysis.png "Figure 2 · Yellow cells mean all 500 generations remain fluent; blue means at least one becomes non-fluent. The reusable region is model-dependent. Source: original Figure 2, PDF page 4; rendered from the source figure.")
+The resulting intervals are **[4, 27]** for Qwen3-VL-2B, **[8, 35]** for Qwen3-VL-8B, **[8, 63]** for Qwen3-VL-32B, and **[8, 39]** for InternVL3.5-14B, using one-based layer numbers. The 32B model participates in this analysis, not the main Table 2 evaluation.
 
-For Qwen3-VL-8B, re-forwarding inside the stable region produces an average hidden-state cosine similarity of **0.996**. Repeating layer 7 drops it to **0.671**, and repeating the early [1, 6] region drops it to **0.277**. This supports the interpretation of middle-to-late layers as progressive refinement, but it does not prove that they carry only visual reasoning.
+![Fluency under different revisit ranges in four models](../assets/img/blog/globals/fluency-analysis.png "Figure 2. Original Figure 2, PDF page 3. The axes specify end and start layers. Yellow means all sampled outputs were fluent; blue means at least one was not. This tests generation stability rather than factual correctness. Original figure rendered as PNG without redrawing.")
 
-### Step 2: measure visual attention at each decoding step
+The region starts near the first layer showing an **attention sink**, where generated tokens allocate substantial attention to the first sequence token. It ends at the penultimate layer. The authors use this observation as a localization rule. It is empirical across the models studied, with neither a guarantee for every architecture nor a universal automatic threshold for an arbitrary model.
 
-Let the reusable band be (mathcal{R}=[s,e]), the current decoding step be (t), the visual-token positions be (mathcal{V}), and the number of heads be (H). The visual-token attention ratio is
+For Qwen3-VL-8B, average cosine similarity between original and revisited hidden states is **0.996** inside the reusable region, **0.671** when returned to layer 7, and **0.277** across earlier-region revisits. This supports relatively small perturbations in middle-to-late regions. High similarity does not establish correct perception: stability primarily means no observed collapse of linguistic generation.
 
-\[
-\alpha_t^{(\ell)}=\frac{1}{H}\sum_{h=1}^{H}\sum_{j\in\mathcal{V}}A_{t,h,j}^{(\ell)}.
-\]
+### Step 2: run the current token normally and measure visual attention
 
-It is the average fraction of attention assigned to visual evidence at layer (ell). Given a window length (k), Lobals enumerates contiguous windows in (mathcal{R}) and selects
+At every generation step, the model first performs a normal forward pass. For each reusable layer, sum the current token's attention to visual-token positions, then average across heads:
 
 \[
-W_t^*=\arg\max_{W\subseteq\mathcal{R},\,|W|=k}\sum_{\ell\in W}\alpha_t^{(\ell)}.
+\alpha_t^{(\ell)}=\frac{1}{H}\sum_{h=1}^{H}\sum_{j\in V}A_{t,h,j}^{(\ell)}.
 \]
 
-The selection happens **at every generation step**, so different output tokens can revisit different layer windows for the same image.
+Here \(V\) contains visual-token positions. This measures total attention mass assigned to image positions, not whether a particular region is the correct evidence.
 
-### Step 3: feed the endpoint state back into the selected window
+### Step 3: choose the contiguous window with maximum visual attention
 
-The normal path runs from (s) through (e), then enters the final output layers. Lobals first completes this normal pass and obtains (mathbf h_t^{(e)}), feeds it back into the selected window (W_t^*=[a_t,b_t]), re-runs those layers, and passes the refined state to the layers after (e). It changes neither weights nor external tools.
+Given length \(k\), sum attention across every contiguous window within the reusable interval and choose the largest:
 
-Implementation-wise, the next step still uses the KV cache created by the normal forward pass. The revisit only refines the hidden state used for the current token prediction and does not write new keys or values into the persistent cache, preserving standard autoregressive decoding consistency.
+\[
+W_t^*=\arg\max_{W\subseteq R,\,|W|=k}\sum_{\ell\in W}\alpha_t^{(\ell)}.
+\]
 
-## 5. Experiments and results: where do the gains come from, and what do they cost?
+Qwen3-VL-8B has 36 layers, a reusable interval of layers 8–35, and a default window of nine layers. One step might select layers 13–21; the next can change. These are nine consecutive layers, rather than the nine individually highest-scoring layers anywhere in the model.
 
-### Main experiment: three open-weight MLLMs and six multimodal benchmarks
+### Step 4: return the current penultimate-layer state to that window
 
-The authors evaluate Qwen3-VL-2B, Qwen3-VL-8B, and InternVL3.5-14B, comparing Base, VCD, PAI, VAF, and Lobals. The benchmarks cover general understanding (RealWorldQA, MMStar, MME), hallucination (POPE, MMHal-Bench), and vision-centric understanding (MMVP). Experiments use temperature 0 and top-p 1.0 on NVIDIA H200 GPUs; the average normalizes MME by 2800 and MMHal-Bench by 6.
+The revisit input is the **penultimate-layer hidden state from normal computation**. It traverses the selected window, then the final layer and output head. With window [13, 21], the core path is “layer-35 state → layers 13–21 → layer 36 → next token.” It neither starts from the original layer-13 state nor subsequently traverses layers 22–35 again.
 
-| Model | Method | RealWorldQA | MMStar | MME | POPE | MMHal | MMVP | Average |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Qwen3-VL-2B | Base | 63.92 | 53.46 | 2019.80 | 89.96 | 3.58 | 44.21% | 68.47 |
-|  | Lobals | **64.71** | 54.64 | **2032.10** | **89.97** | **3.93** | 35.53% | **70.29** |
-| Qwen3-VL-8B | Base | 69.02 | 63.59 | 2368.80 | 88.90 | 4.53 | 30.53% | 76.77 |
-|  | Lobals | 69.93 | 64.22 | **2409.30** | 89.26 | 4.62 | **29.47%** | **78.13** |
-| InternVL3.5-14B | Base | 69.02 | 67.03 | 2379.20 | 85.88 | 4.25 | 23.96% | 76.40 |
-|  | Lobals | 69.93 | 67.09 | **2389.40** | 85.99 | **4.30** | 21.88% | **76.78** |
+Existing parameters and context are reused. No retraining, crop tool, or higher-resolution image re-encoding is involved.
 
-MMHal values in the table are normalized scores; percentage-valued columns follow each benchmark's definition. POPE and MMVP are higher-is-better, while MMHal's hallucination rate is lower-is-better. Lobals obtains the best or tied-best average on all three backbones and does not report a decline against the corresponding Base on every metric. Yet it does not improve every individual task: Qwen3-VL-2B's MMVP falls from 44.21% to 35.53%. The precise claim is therefore **more stable and competitive overall**, not monotonic improvement everywhere.
+### Step 5: refine the current prediction while retaining the normal persistent cache
 
-### Mechanism ablation: extra computation helps, but visual grounding is steadier
+Appendix A states that the persistent KV cache comes from normal computation. Revisit-generated keys and values are not added to it. The refined state affects the current next-token prediction; the resulting token affects later text, without treating temporary layer revisits as extra sequence positions.
 
-On POPE with Qwen3-VL-8B, the authors compare fixed start, middle, end, random, and visually grounded windows:
+We statically inspected the [official Qwen implementation](https://github.com/wuycM/Lobals/blob/f62ed125fe4c7eae80964dfe5aa53cdddc0de2b4/lmms_eval/models/simple/qwen3_vl_reforward_visual_attention_after_layer.py). Normal computation establishes the cache; revisits use temporary per-layer history caches, and the normal cache is returned. Attention extraction currently requires eager attention. Deployment therefore needs access to internal layers in an open-weight runtime; a prompt sent to an ordinary chat API cannot implement this mechanism. We did not run model reproduction experiments.
 
-| Selection | Accuracy | F1 |
+## 5. Experiments: start with complete-method performance
+
+### Main evaluation: three models, six benchmarks, and three training-free alternatives
+
+Table 2 compares **Qwen3-VL-2B, Qwen3-VL-8B, and InternVL3.5-14B**, each with baseline decoding, VCD, PAI, VAF, and Lobals. Default revisit lengths are **3, 9, and 9**, respectively. Decoding is deterministic, with temperature zero and top-p 1.0; hardware is NVIDIA H200.
+
+RealWorldQA, MMStar, and MME test general multimodal understanding. POPE asks whether named objects exist, averaging the random, popular, and adversarial MS-COCO splits. MMHal-Bench evaluates correctness, informativeness, and hallucination in open answers. MMVP tests easily confused visual details.
+
+LMMS-EVAL is used except for MMHal-Bench. The paper states that **GPT-5.5 receives images when judging MMHal**. This is automatic evaluation, not human review. Actual evaluated and valid-judgment sample counts are not enumerated per benchmark; we retain reported metrics rather than converting percentages into assumed error counts.
+
+First compare baseline decoding against Lobals. Hallucination rate is lower-is-better; every other column is higher-is-better.
+
+| Model, Base → Lobals | RealWorldQA | MMStar | MME | POPE | MMHal score | MMHal hallucination | MMVP |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Qwen3-VL-2B | 63.92 → 64.71 | 53.46 → 54.64 | 2019.80 → 2032.10 | 89.96 → 89.97 | 3.58 → 3.93 | 44.21% → 35.53% | 71.67 → 74.33 |
+| Qwen3-VL-8B | 69.02 → 69.93 | 63.59 → 64.22 | 2368.80 → 2409.30 | 88.90 → 89.26 | 4.53 → 4.62 | 30.53% → 29.47% | 79.00 → 82.33 |
+| InternVL3.5-14B | 69.02 → 69.93 | 67.03 → 67.09 | 2379.20 → 2389.40 | 85.88 → 85.99 | 4.25 → 4.30 | 23.96% → 21.88% | 80.67 → 80.67 |
+
+*Source: original Table 2, PDF page 6. Accuracies use percentage scales; MME and MMHal retain their original score units.*
+
+Every reported metric improves or ties its baseline, but magnitudes differ. The 2B MMHal hallucination rate drops **8.68 percentage points**, while POPE gains only **0.01 percentage points**. InternVL's MMVP does not change. These are consistent observed directions, not evidence that every difference is statistically significant; the table supplies no corresponding intervals or tests.
+
+For comparisons with other complete methods, the authors normalize MME by 2800 and MMHal score by six, convert them to percentage scales, and average them with the four remaining benchmark scores. **Hallucination rate is not included as a seventh component.** Recalculating from the table reproduces the rounded averages.
+
+| Method | Qwen3-VL-2B average | Qwen3-VL-8B average | InternVL3.5-14B average |
+| --- | ---: | ---: | ---: |
+| Base | 68.47 | 76.77 | 76.40 |
+| VCD | 70.29 | 78.04 | 76.46 |
+| PAI | 68.53 | 76.83 | 75.60 |
+| VAF | 69.29 | 77.75 | 76.02 |
+| Lobals | 70.29 | 78.13 | 76.78 |
+
+Lobals ties VCD on 2B and has the highest averages on 8B and InternVL. Improvements over Base are **1.82, 1.36, and 0.38 points**. This normalized cross-task aggregate is neither pooled sample accuracy nor a cost-adjusted score.
+
+Alternatives still win individual metrics. On 2B MMVP, VAF scores **78.33** versus Lobals' **74.33**. On 8B MMHal hallucination, VAF achieves **26.04%** versus **29.47%**. Lobals offers a competitive overall trade-off without observed regression against Base in these settings, rather than universal metric leadership.
+
+### Reproduction boundary: the paper and public grading script need reconciliation
+
+Appendix A describes image-conditioned MMHal judging, but the inspected commit's [MMHal grading function](https://github.com/wuycM/Lobals/blob/f62ed125fe4c7eae80964dfe5aa53cdddc0de2b4/lmms_eval/tasks/mmhal_bench/utils.py) sends a text message containing object descriptions, the question, reference answer, and model answer, without attaching an image in that request. It also excludes unparsed judgments before averaging valid scores and hallucination indicators.
+
+This does not establish that the paper used that particular script. It means **the current public implementation alone does not confirm the reported image-conditioned grading protocol**. Reproduction should obtain the actual grading script, judge version, valid sample counts, and per-example logs before comparing results. Different grading protocols should not be mixed.
+
+### Ablation: how much does visually guided selection contribute?
+
+On Qwen3-VL-8B / POPE, the authors compare equal-length window-selection strategies. Random results average three runs; other rows use the specified strategy.
+
+| Window strategy | Accuracy ↑ | F1 ↑ |
 | --- | ---: | ---: |
-| Start | 89.08 | 88.44 |
-| Middle | 89.01 | 88.45 |
-| End | 88.26 | 87.32 |
+| Fixed start | 89.08 | 88.44 |
+| Fixed middle | 89.01 | 88.45 |
+| Fixed end | 88.26 | 87.32 |
 | Random | 89.17 | 88.63 |
-| Visually grounded (Lobals) | **89.26** | **88.75** |
+| Visually guided | 89.26 | 88.75 |
 
-Across nine settings spanning three models and three benchmarks, Lobals beats random selection in **8** and never falls below the corresponding Base; random selection hurts Qwen3-VL-2B on RealWorldQA and POPE. Re-forwarding within the stable band may create the opportunity, but allocating the extra computation by visual evidence is more reliable.
+*Source: Table 3, PDF page 6. Base accuracy is 88.90.*
 
-### Cases and attention analysis: how revisit can reduce visual hallucination
+Visual selection wins, but only by **0.09 percentage points** over random. Across Table 4's nine settings, it exceeds random in eight. The exception is 8B MME: random scores **2416.61**, versus **2409.30** for Lobals. Expanded Table 6 also reveals regressions from fixed or random selection: the 2B fixed-end window lowers RealWorldQA from **63.92 to 56.99**.
 
-![Lobals visual-question-answering cases](../assets/img/blog/globals/case-study-qwen.png "Figure 3 · Two MMHal-Bench cases: Lobals corrects an oyster count from 6 to 5 and avoids an unsupported inference from cloudy weather to rain. Source: original Figure 4, PDF page 7; rendered from the source figure.")
+These support two distinctions: the reusable region creates an opportunity for extra computation, and visual selection reduces unsuitable allocations in the tested settings. Its advantage is not uniformly large or statistically established as universal.
 
-In the oyster case, Qwen3-VL-8B counts six while Lobals counts five and explains the positions of the visible oysters. In the weather case, Qwen3-VL-2B adds “possibly rainy” beyond “cloudy,” whereas Lobals stays closer to visible evidence. These are qualitative examples, not an additional aggregate success rate.
+### Length and mechanism: more repeated computation is not always better
 
-The attention analysis provides a mechanism-consistent clue: inside the Qwen3-VL-8B revisit window R13–R21, average first-token attention falls to **15.6%**, while visual-token attention rises to **51.7%**. The authors explicitly note that attention is not a causal measure of visual grounding, so this remains correlational evidence.
+Window-length tests on POPE-GQA favor approximately **k = 3** for Qwen 2B and **k = 9** for 8B. Longer windows do not yield monotonic gains. More latent computation should not be interpreted as unlimited performance scaling; an independent tuning set and the complete selection procedure are not clearly specified.
 
-### Efficiency and window length: the gain has a real compute cost
+![Attention during normal computation, the revisit window, and the final layer](../assets/img/blog/globals/revisit-attention.png "Figure 3. Original Figure 6, PDF page 8. R13–R21 are revisited layers; pink tracks visual tokens and blue the first token. Visual attention increases during revisiting, then falls again at the final layer. Rendered from the original vector figure without redrawing.")
 
-Qwen3-VL-8B has 36 layers and uses (k=9) in the main experiments. Because each token receives (k+1) additional layer evaluations, layer-level computation is approximately ((36+10)/36\approx1.28) times standard decoding. On an H200, end-to-end MMHal-Bench latency rises from **2.53 s** to **4.30 s** (1.70×), while output throughput falls from **40.08** to **25.56 token/s**, retaining 63.8% of baseline throughput. Longer is not always better: Qwen3-VL-2B performs best at (k=3), Qwen3-VL-8B at (k=9), so the optimum is model-dependent.
+In this analysis, average first-token attention drops to **15.6%** in the revisit window, while visual attention rises to **51.7%**. This is consistent with renewed access to image information. The authors explicitly caution that attention mass is not a causal measure of visual grounding. The plot alone neither establishes attention to the right evidence nor replaces task evaluation.
+
+Appendix results extend the backbone coverage to LLaVA-NeXT-13B, including RealWorldQA **55.82 → 57.78** and POPE **86.92 → 88.20**. Checks on 50 TextVQA and 50 Mantis-Eval examples establish continued fluency only, not improved OCR or multi-image accuracy.
+
+### Cases: corrected counting and more restrained inference
+
+![Lobals responses on oyster counting and weather questions](../assets/img/blog/globals/case-study-qwen.png "Figure 4. Original Figure 4, PDF page 7. The upper case concerns oyster counting; the lower concerns weather descriptions. These are two selected qualitative examples and cannot estimate overall success. Original source illustration retained without redrawing.")
+
+In the counting case, the 8B baseline answers six and invents an additional background oyster; Lobals answers five and enumerates positions. In the weather case, the 2B baseline infers possible rain after observing cloudy conditions. Lobals removes that inference but still says it is possibly cool. The example therefore shows one unsupported inference being reduced, not the elimination of every speculation.
+
+### Cost: roughly 28% more layer evaluations, but a larger latency increase
+
+The implementation finishes normal computation, then executes the selected window and final layer again. Each token therefore adds approximately \(k+1\) layer evaluations. With 36 Qwen3-VL-8B layers and k of nine, the authors estimate **46 / 36 ≈ 1.28 times** the layer computation. This is not an exact model of total FLOPs or end-to-end latency.
+
+| Qwen3-VL-8B / MMHal / H200 | Latency per sample, seconds ↓ | Output tokens/s ↑ |
+| --- | ---: | ---: |
+| Base | 2.53 | 40.08 |
+| Lobals | 4.30 | 25.56 |
+
+*Source: Table 5, PDF page 12.*
+
+Measured latency is about **1.70 times** baseline, retaining **63.8%** of throughput. Attention extraction, temporary caches, implementation choices, and output length may affect measurements. The paper does not decompose their contributions, so the increase cannot be attributed entirely to one factor. Deployment comparisons should include quality, latency, memory, and matched-time or matched-cost alternatives.
 
 ## 6. Our reflections
 
-### Topic reflection: what is this field studying?
+### Topic: what this field is studying
 
-This work belongs to test-time compute scaling: parameters remain fixed, but the inference path reallocates computation for each input. It turns “think longer” into local recomputation of hidden states and connects visual understanding to the functional organization of Transformer depth. More broadly, the field is moving from asking whether a capability exists to asking where limited computation should be spent for each example.
+The work moves inference-budget allocation inside the network. Reordering layer computation over an existing multimodal representation can alter evidence use. Effective depth becomes an inference-time variable, while producing explanations and fully using visual evidence remain different capabilities.
 
-### Limitation reflection: what remains unresolved?
+### Limitations: what remains unresolved
 
-First, visual-attention ratio is a heuristic and may not equal the evidence the model truly relies on; the selected window may be suboptimal. Second, the reusable-band start depends on attention sinks, which future architectures may weaken or remove. Third, the main study covers only three open-weight backbones, and both the stable band and (k) are model-specific. Fourth, average gains are often modest while latency increases by 1.70×; for language-heavy tasks or long outputs, the trade-off must be recomputed.
+First, fluency-defined stability guarantees neither unchanged meaning nor relevant evidence under maximum visual attention. Second, gains are often small, without intervals, paired significance analysis, or clearly independent tuning; the public MMHal grading protocol also needs reconciliation. Third, latency increases substantially, and the comparison against equal-budget resolution increases, cropping, or alternative decoding remains unresolved.
 
-### Solution reflection: where could evaluation go next?
+### Directions: how these questions could be tested
 
-Window selection could combine gradients, occlusion tests, causal interventions, and multiple signals to test whether “visual relevance” actually causes better answers. Stable regions could be calibrated jointly from fluency, hidden-state similarity, and output consistency on new models. Experiments should include more architectures and visual encoders, and report per-example gain distributions rather than only means. Finally, an adaptive policy could decide whether to revisit and how long to revisit based on token difficulty, then plot accuracy–hallucination–latency Pareto curves.
+For the first issue, occlude the target region or replace irrelevant backgrounds, checking whether revisit gains disappear with relevant evidence; compare attention with more direct causal selection signals. For the second, select windows on fixed independent validation data, release per-example outcomes, valid-judgment counts and protocols, then conduct paired tests and human audits. For the third, trigger revisits only for uncertain tokens and compare them with cropping, higher resolution, and extra candidate generation under matched end-to-end budgets, reporting both outcomes and error types. These are our proposed experiments.
 
-**One-sentence takeaway:** Lobals does not make an MLLM produce a longer textual chain; it sends the hidden state back through the window that is most visually engaged and computes it once more. The result is a stable but not universal improvement across benchmarks, with a controllable yet real latency cost.
-
-**References:** [arXiv paper](https://arxiv.org/abs/2611.30480), [HTML full text](https://arxiv.org/html/2611.30480), [official code](https://github.com/wuycM/Lobals).
+*Sources: the 15-page paper PDF, checked against [arXiv v1](https://arxiv.org/abs/2611.30480v1), plus static inspection of official code commit f62ed125fe4c7eae80964dfe5aa53cdddc0de2b4. Our Figures 1–3 reproduce original Figures 1, 2, and 6 by Chen Yang, Zheng Fang, Wenqi Fan, and Jun Xia under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), converted to PNG without redrawing. Tables preserve reported results; additional differences and aggregate-score checks are our calculations.*

@@ -924,8 +924,8 @@
     "slug": "globals",
     "title_zh": "Lobals：让多模态模型在隐空间回看视觉证据",
     "title_en": "Lobals: revisiting visual evidence in latent space",
-    "summary_zh": "理解一种无需训练的测试时解码：按视觉 token 注意力选择中间层窗口，再计算一次以改善视觉感知。",
-    "summary_en": "A training-free test-time decoder selects a layer window by visual-token attention and re-computes it to improve visual perception.",
+    "summary_zh": "解读可复用层、逐 token 窗口选择和 KV 缓存；先看三种骨干的主实验，再核对选择消融、注意力证据、1.70 倍延迟及评分协议边界。",
+    "summary_en": "Reusable layers, per-token window selection, and KV caching, with main comparisons before ablations, attention evidence, 1.70× latency, and grading-protocol boundaries.",
     "tags_zh": [
       "人工智能",
       "多模态模型",
@@ -940,10 +940,11 @@
     "date": "2026-11-28",
     "paper": {
       "title": "Test-Time Latent Computation to Improve Visual Perception in Multimodal Large Language Models",
-      "url": "https://arxiv.org/abs/2611.30480",
+      "url": "https://arxiv.org/abs/2611.30480v1",
       "venue": "arXiv v1 · 2026-11-23"
     },
-    "cover": "assets/img/blog/globals/overview.png"
+    "cover": "assets/img/blog/globals/overview.png",
+    "updated_on": "2026-12-03"
   },
   {
     "slug": "alphaevolve",
