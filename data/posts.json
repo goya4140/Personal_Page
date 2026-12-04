@@ -1,5 +1,30 @@
 [
   {
+    "slug": "ocula",
+    "title_zh": "Ocula：先决定看哪里，再用稀疏采样理解视频",
+    "title_en": "Ocula: learning where to look before sparse video encoding",
+    "summary_zh": "解读编码前的凝视采样、两阶段训练和可复用视频表示；核对八项主结果、位置对照、答案恢复，以及 FLOPs 节省与实际延迟的差异。",
+    "summary_en": "Pre-encoding gaze sampling, two-stage training, and reusable video representations, with eight-benchmark results, placement controls, answer recovery, and the gap between FLOPs and latency.",
+    "tags_zh": [
+      "人工智能",
+      "视频理解",
+      "论文阅读"
+    ],
+    "tags_en": [
+      "Artificial Intelligence",
+      "Video understanding",
+      "Paper reading"
+    ],
+    "kind": "reading",
+    "date": "2026-12-04",
+    "paper": {
+      "title": "Ocula: Active Sparse Perception Makes Better Visual Encoders",
+      "url": "https://arxiv.org/abs/2612.02359v1",
+      "venue": "arXiv v1 · 2026-12-01"
+    },
+    "cover": "assets/img/blog/ocula/pipeline.png"
+  },
+  {
     "slug": "gameasgbench",
     "title_zh": "GameASG-Bench：游戏生成 Agent 真的交付了完整行为吗？",
     "title_en": "GameASG-Bench: did the game-generation agent deliver complete behavior?",

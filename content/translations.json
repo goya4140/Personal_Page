@@ -165,6 +165,10 @@
     "ree": {
       "source_sha256": "b10d788f22d5ea294c86519d9bb09ab19dc82e7a572833587d119a7888d84701",
       "english_sha256": "e20f5e74d82dbc4dad3b954f4ea2833dfaf465f0bac1f6264b9dc28db6f4fda2"
+    },
+    "ocula": {
+      "source_sha256": "d1f73f267ef3fc5e79625d54e5fd4784c80b1f3dbbe0e5a938316546ac110f58",
+      "english_sha256": "77923e92287a2eaaae5490632b6949d4cabb52c4c2ae6ffd55e10270c9fd47bc"
     }
   }
 }

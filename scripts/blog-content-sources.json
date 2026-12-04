@@ -1,5 +1,22 @@
 [
   {
+    "slug": "ocula",
+    "source": "https://arxiv.org/abs/2612.02359v1",
+    "source_pdf": "https://arxiv.org/pdf/2612.02359v1",
+    "source_pdf_sha256": "2eb80683af617814ebf5f4eaf1195f5ec5cdde2506e310b2b9daf00bc3950290",
+    "source_archive_sha256": "0b26a71e65047118f6e4e141ee8ce704227982870d0adcdd432691d57536028d",
+    "figure_manifest": "assets/img/blog/ocula/sources.json",
+    "imported_on": "2026-12-04",
+    "related_sources": [
+      "https://arxiv.org/abs/2503.02175",
+      "https://arxiv.org/abs/2603.12254",
+      "https://arxiv.org/abs/2602.08683v3",
+      "https://ocula-asp.github.io/",
+      "https://github.com/hku-sail/Ocula/tree/382884a97447f563446ad729a15f989944c7a443"
+    ],
+    "scope": "Complete bilingual six-section reading with original Figures 2, 3, 8. All ten Table 1 configurations across all eight benchmarks precede shared-adapter placement controls, all evaluation question denominators, cost measurements, selected-failure answer recovery and budget/variant analyses. Distinguishes question-independent acquisition from subsequent QA, previous sparse evidence from current-frame selectors, nominal patches from merged LLM tokens, pretrained Uniform from adapted Center/Random controls, FLOPs from acquisition/answer timing and decoding costs, model-judged training labels from ground-truth MCQ evaluation, privileged evidence-guided diagnostic from deployable gaze, and selected recovery denominators from full-dataset accuracy. Reports two-stage training data and resources without inventing GPU-hours. Public repository overview, architecture and observe/ask interface inspected; no training or benchmark reproduction run."
+  },
+  {
     "slug": "gameasgbench",
     "source": "https://arxiv.org/abs/2609.21293v1",
     "source_pdf": "https://arxiv.org/pdf/2609.21293v1",

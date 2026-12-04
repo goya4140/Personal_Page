@@ -1,0 +1,47 @@
+{
+  "paper": "Ocula: Active Sparse Perception Makes Better Visual Encoders",
+  "authors": [
+    "Bixing Wu",
+    "Chenghan Yang",
+    "Lihe Yang",
+    "Yujia Zhang",
+    "Xiaoyang Wu",
+    "Hengshuang Zhao"
+  ],
+  "version": "arXiv:2612.02359v1",
+  "source_url": "https://arxiv.org/abs/2612.02359v1",
+  "paper_license": "arXiv perpetual non-exclusive distribution license",
+  "paper_license_url": "https://arxiv.org/licenses/nonexclusive-distrib/1.0/",
+  "usage": "Selected original figures reproduced for scholarly explanation and analysis with author and original-figure attribution. Author and underlying video rights retained; no claim of a blanket CC or Apache license for paper figures.",
+  "figures": [
+    {
+      "file": "pipeline.png",
+      "source_asset": "figures/assets/pipeline.pdf",
+      "source_asset_sha256": "c3fa7e6380c7477b4edab462fd2bafdfde10361464653c1fd05a19a527444593",
+      "original_figure": 2,
+      "pdf_page": 3,
+      "transformation": "Author vector asset rendered to 2600-pixel-wide PNG; no cropping, redrawing, relabeling, or data changes."
+    },
+    {
+      "file": "warp.png",
+      "source_asset": "figures/assets/warp_strength.pdf",
+      "source_asset_sha256": "b4efd670478bdb4657cc7c1f41b6aa488a7b3cef34c9692eb69cae1278f00d09",
+      "original_figure": 3,
+      "pdf_page": 3,
+      "transformation": "Author vector asset rendered to 2600-pixel-wide PNG; no cropping, redrawing, relabeling, or data changes."
+    },
+    {
+      "file": "recovery.png",
+      "source_asset": "figures/assets/fixation_placement.pdf",
+      "source_asset_sha256": "842df5c6055225064f35e7fd7c6d9e473888af77e98901f6bba5c2d1385984e5",
+      "original_figure": 8,
+      "pdf_page": 8,
+      "transformation": "Author vector asset rendered to 2600-pixel-wide PNG; no cropping, redrawing, relabeling, or data changes."
+    }
+  ],
+  "source_pdf_sha256": "2eb80683af617814ebf5f4eaf1195f5ec5cdde2506e310b2b9daf00bc3950290",
+  "source_archive_sha256": "0b26a71e65047118f6e4e141ee8ce704227982870d0adcdd432691d57536028d",
+  "code_commit": "382884a97447f563446ad729a15f989944c7a443",
+  "code_license": "Apache-2.0, distinct from the paper and media licenses",
+  "media_credit_reference": "https://github.com/hku-sail/Ocula/blob/382884a97447f563446ad729a15f989944c7a443/assets/CREDITS.md"
+}

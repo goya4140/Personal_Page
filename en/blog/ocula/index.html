@@ -1,0 +1,469 @@
+<!doctype html><html lang="en" data-locale="en"><head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Ocula: learning where to look before sparse video encoding | Linhao Wang</title>
+  <meta name="description" content="Pre-encoding gaze sampling, two-stage training, and reusable video representations, with eight-benchmark results, placement controls, answer recovery, and the gap between FLOPs and latency.">
+  <meta name="theme-color" content="#f7fbff">
+  <meta property="og:title" content="Ocula: learning where to look before sparse video encoding">
+  <meta property="og:description" content="Pre-encoding gaze sampling, two-stage training, and reusable video representations, with eight-benchmark results, placement controls, answer recovery, and the gap between FLOPs and latency.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="../../../assets/img/favicon.svg" type="image/svg+xml">
+  <script src="../../../assets/js/preferences.js"></script>
+  <link rel="stylesheet" href="../../../assets/css/theme-luka.css">
+  <link rel="stylesheet" href="../../../assets/css/personal.css">
+<link rel="stylesheet" href="../../../assets/css/blog.css"><link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css"><link rel="alternate" hreflang="zh-CN" href="../../../blog/ocula/"><link rel="canonical" href="https://goya4140.github.io/en/blog/ocula/"></head><body class="theme-luka blog-page article-page" data-page="article" data-title-zh="Ocula：先决定看哪里，再用稀疏采样理解视频" data-title-en="Ocula: learning where to look before sparse video encoding" data-language-url="../../../blog/ocula/"><div class="reading-progress" aria-hidden="true"></div><a class="skip-link" href="#article-content">Skip to content</a><nav class="top-nav" aria-label="Main navigation"><div class="nav-container"><a class="wordmark" href="../../">LW<span class="wordmark-dot">.</span><span class="nav-caption"><span class="lang-zh">个人主页</span><span class="lang-en" lang="en">PERSONAL HOMEPAGE</span></span></a><div class="nav-right"><nav class="page-nav" aria-label="Pages"><a href="../../" class="page-link"><span class="lang-zh">主页</span><span class="lang-en" lang="en">Home</span></a><a href="../" class="page-link" aria-current="page">Blog</a></nav><a class="nav-contact" href="mailto:wanglinhao4140@gmail.com"><span class="lang-zh">联系我</span><span class="lang-en" lang="en">Get in touch</span> <span aria-hidden="true">↗</span></a><button id="languageToggle" class="language-toggle" aria-label="Switch to English">EN</button><button id="themeToggle" class="theme-toggle" aria-label="切换深色模式" aria-pressed="false"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button></div></div></nav><main class="article-main"><a class="article-back" href="../">← All writing</a><header class="article-header"><div class="post-meta"><span class="post-kind">Paper reading</span><span>12 min read</span><span>English translation</span><time datetime="2026-12-04">2026-12-04</time></div><div class="article-heading-layout has-art"><div><h1>Ocula: learning where to look before sparse video encoding</h1><p class="article-summary">Pre-encoding gaze sampling, two-stage training, and reusable video representations, with eight-benchmark results, placement controls, answer recovery, and the gap between FLOPs and latency.</p><div class="post-topics"><span>Artificial Intelligence</span><span>Video understanding</span><span>Paper reading</span></div></div><a class="article-heading-art" href="../../../assets/img/blog/ocula/pipeline.png" target="_blank" rel="noopener"><img class="article-heading-image" src="../../../assets/img/blog/ocula/pipeline.png" alt="Ocula: learning where to look before sparse video encoding" width="3072" height="1536" loading="lazy" decoding="async"><span>View full size ↗</span></a></div><div class="article-paper"><span>Paper</span><a href="https://arxiv.org/abs/2612.02359v1" target="_blank" rel="noopener noreferrer">Ocula: Active Sparse Perception Makes Better Visual Encoders ↗</a><small>arXiv v1 · 2026-12-01</small></div></header><div class="article-layout"><div class="article-column"><details class="mobile-toc"><summary>On this page</summary><ol><li><a href="#section-1">1. Topic: detail, frequency, and duration in video understanding</a></li><li><a href="#section-2">2. Related work: from selecting encoded tokens to allocating observations</a></li><li><a href="#section-3">3. Questions: how can limited observations guide future observations?</a></li><li><a href="#section-4">4. Method: sample, encode, and predict the next gaze</a></li><li><a href="#section-10">5. Experiments: overall effectiveness before component contributions</a></li><li><a href="#section-16">6. Our reflections</a></li></ol></details><article class="article-prose" id="article-content" data-article-id="ocula" lang="en"><p>Important action may occupy only a small part of a video frame. Processing the entire frame finely is expensive; shrinking it uniformly can erase objects, text, or motion details. Can previous observations tell us where to concentrate the next observation's limited sampling density?</p>
+<p>This post reads <strong>Ocula: Active Sparse Perception Makes Better Visual Encoders</strong>, by Bixing Wu, Chenghan Yang, Lihe Yang, Yujia Zhang, Xiaoyang Wu, and Hengshuang Zhao, based on <a href="https://arxiv.org/abs/2612.02359v1" target="_blank" rel="noopener noreferrer">arXiv v1, December 1, 2026</a>. Ocula changes spatial sampling before visual encoding, preserving local detail around learned gaze while covering the whole frame. It trains visual adapters and a gaze predictor. Input and representation budgets decrease; actual speed requires separate measurement.</p>
+<h2 id="section-1">1. Topic: detail, frequency, and duration in video understanding</h2>
+<p>Video models face competing demands to see finely, frequently, and for long periods. Under a fixed budget, increasing spatial resolution may reduce frame coverage; increasing temporal frequency may require coarser views.</p>
+<p><strong>Input patches processed by a visual encoder and visual tokens delivered to a language model are different costs.</strong> Dense encoding followed by pruning shortens the language-model sequence but has already paid for dense vision computation. Reducing sampling before encoding can save that work, provided useful detail is retained.</p>
+<p>Active perception introduces feedback: current observations guide later sampling, which determines future evidence. The difficulty is that decisions rely on incomplete information. An early omission may remain unknown to the policy, and changing scenes may prevent reacquisition.</p>
+<h2 id="section-2">2. Related work: from selecting encoded tokens to allocating observations</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Work</th>
+<th>Budget mechanism</th>
+<th>Relation to Ocula</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://arxiv.org/abs/2503.02175" target="_blank" rel="noopener noreferrer">DivPrune</a></td>
+<td>Select a diverse subset of encoded visual tokens</td>
+<td>Reduces downstream input without removing completed dense encoding</td>
+</tr>
+<tr>
+<td><a href="https://arxiv.org/abs/2603.12254" target="_blank" rel="noopener noreferrer">AutoGaze</a></td>
+<td>Learn autoregressive multiscale patch selection with a reconstruction objective</td>
+<td>Also selects before encoding; its selector inspects the current frame being compressed</td>
+</tr>
+<tr>
+<td><a href="https://arxiv.org/abs/2602.08683v3" target="_blank" rel="noopener noreferrer">OneVision-Encoder</a></td>
+<td>Organize sparse processing using codec information such as motion and residual signals</td>
+<td>Provides an input-selection route informed by the current frame's coding signals</td>
+</tr>
+</tbody>
+</table></div><p>Ocula instead uses <strong>the main encoder's already acquired sparse observations to predict the next sampling location</strong>. It does not send another dense observer to inspect the upcoming frame before choosing that frame's gaze. Gaze is a model-generated two-dimensional location, not a live human eye-tracking signal.</p>
+<p>The intervention also differs from our earlier <a href="../globals/">Lobals reading</a>: Lobals recomputes existing hidden states, whereas Ocula allocates detail before acquiring visual representations. They address different budget decisions; this paper does not evaluate their combination.</p>
+<h2 id="section-3">3. Questions: how can limited observations guide future observations?</h2>
+<p>These are our organizing questions.</p>
+<ol>
+<li><strong>How can a fixed patch count preserve local detail and global context?</strong> A small crop alone can discard context, motivating continuous spatial allocation.</li>
+<li><strong>How can gaze be predicted without downstream questions or future pixels?</strong> The policy must use acquired sparse evidence and limited memory.</li>
+<li><strong>Does learned placement improve the representation?</strong> Evaluate the complete system first, then isolate placement using shared-encoder center and random controls, alongside measured costs.</li>
+</ol>
+<h2 id="section-4">4. Method: sample, encode, and predict the next gaze</h2>
+<figure class="blog-figure"><a class="article-figure" href="../../../assets/img/blog/ocula/pipeline.png" target="_blank" rel="noopener noreferrer" title="View full-size figure"><img src="../../../assets/img/blog/ocula/pipeline.png" alt="Ocula&#39;s video acquisition and gaze feedback pipeline" loading="lazy" decoding="async"></a><figcaption>Figure 1. Original Figure 2, PDF page 3. Current gaze controls pre-encoding spatial sampling. The same encoder pass supplies video representations and features for predicting the next gaze. The feedback arrow controls the next observation. Original author vector figure rendered as PNG without redrawing.</figcaption></figure>
+<h3 id="section-5">Step 1: follow a fixed schedule and observe frame pairs</h3>
+<p>To match Qwen3-VL's visual input, each observation contains two temporally ordered frames sharing one gaze point. Frames are sampled every 0.3 seconds by default and paired consecutively, giving a nominal 0.6-second observation interval. A clip retains at most 256 frames; longer sequences are subsampled over the full clip, so actual intervals need not remain 0.6 seconds.</p>
+<p>Episodes contain at most 16 frame pairs, starting with reset predictor state and centered gaze. Predictor memory resets, but all episode outputs remain in the clip representation. Timing is predefined: the present method learns spatial placement, not when to observe.</p>
+<h3 id="section-6">Step 2: sample densely near gaze while retaining peripheral coverage</h3>
+<p>The warp nonuniformly resamples the full source image onto a regular output grid. Near gaze, an output patch covers a smaller source region and retains finer detail. Peripheral patches cover larger regions at coarser resolution. This is neither a gaze-only crop nor post-encoding token deletion.</p>
+<figure class="blog-figure"><a class="article-figure" href="../../../assets/img/blog/ocula/warp.png" target="_blank" rel="noopener noreferrer" title="View full-size figure"><img src="../../../assets/img/blog/ocula/warp.png" alt="Spatial sampling under different warp strengths" loading="lazy" decoding="async"></a><figcaption>Figure 2. Original Figure 3, PDF page 3. Gaze and patch budget remain fixed. Increasing alpha from 0.26 to 0.60 concentrates sampling near gaze and coarsens the periphery. The grid depicts source-image sampling, not a larger total patch count. Original figure rendered as PNG without redrawing.</figcaption></figure>
+<p>Density combines a uniform background and a gaze-centered Cauchy profile, with default strength alpha = 0.43 and boundary compensation. A boundary-preserving density flow constructs the mapping; footprint-adapted antialiasing reduces artifacts from coarse sampling.</p>
+<p>The default is a <strong>nominal spatial grid of 64 input patches per frame pair</strong>. Joint embedding of the frames followed by 2 × 2 spatial merging produces <strong>16 main-stream LLM visual tokens</strong>. The dense reference uses 256 patches and 64 tokens. These counts refer to different stages and are not interchangeable.</p>
+<h3 id="section-7">Step 3: one encoder pass forms both representations and the next gaze</h3>
+<p>Zero-indexed visual blocks 8 and 14 supply intermediate features. The predictor combines these with source positions, patch extents, current gaze, timing, and gaze history.</p>
+<p>The 8B predictor has approximately <strong>2.72 million parameters</strong> and four recurrent memory slots with time-conditioned updates. Geometry matters because the same warped-grid location can represent different source positions and levels of detail.</p>
+<p>The predictor scores source-space patch boxes, selects one, and predicts a continuous point inside it. Offsets are anchored to current gaze, permitting small adjustments or longer movements by selecting distant boxes. In compact form:</p>
+<div class="math-display"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mo stretchy="false">(</mo><msub><mi>F</mi><mi>t</mi></msub><mo separator="true">,</mo><msub><mi>Z</mi><mi>t</mi></msub><mo stretchy="false">)</mo><mo>=</mo><msub><mrow><mi mathvariant="normal">Enc</mi><mo>⁡</mo></mrow><mi>θ</mi></msub><mo stretchy="false">(</mo><mi mathvariant="script">W</mi><mo stretchy="false">(</mo><msub><mi>I</mi><mi>t</mi></msub><mo separator="true">;</mo><msub><mi>g</mi><mi>t</mi></msub><mo stretchy="false">)</mo><mo stretchy="false">)</mo><mo separator="true">,</mo><mspace width="2em"/><mo stretchy="false">(</mo><msub><mi>g</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo separator="true">,</mo><msub><mi>s</mi><mi>t</mi></msub><mo stretchy="false">)</mo><mo>=</mo><msub><mi>P</mi><mi>ϑ</mi></msub><mo stretchy="false">(</mo><msub><mi>F</mi><mi>t</mi></msub><mo separator="true">,</mo><msub><mi mathvariant="normal">Γ</mi><mi>t</mi></msub><mo separator="true">,</mo><msub><mi>s</mi><mrow><mi>t</mi><mo>−</mo><mn>1</mn></mrow></msub><mo stretchy="false">)</mo><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">(F_t,Z_t)=\operatorname{Enc}_{\theta}(\mathcal W(I_t;g_t)),\qquad
+(g_{t+1},s_t)=P_{\vartheta}(F_t,\Gamma_t,s_{t-1}).</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">F</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0715em;">Z</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0715em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mop"><span class="mop"><span class="mord mathrm">Enc</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight" style="margin-right:0.0278em;">θ</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord mathcal" style="margin-right:0.0822em;">W</span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0785em;">I</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0785em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">;</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">g</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">))</span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">g</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">P</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">ϑ</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">F</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord">Γ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal">s</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">−</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mord">.</span></span></span></span></span></div>
+<p>The temporal distinction matters: observing <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>I</mi><mi>t</mi></msub></mrow><annotation encoding="application/x-tex">I_t</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0785em;">I</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0785em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> enables prediction of <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>g</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub></mrow><annotation encoding="application/x-tex">g_{t+1}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6389em;vertical-align:-0.2083em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">g</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span></span></span></span>. Inspecting future-frame details first would be a different acquisition protocol.</p>
+<h3 id="section-8">Step 4: acquire a representation once and reuse it across questions</h3>
+<p>Visual outputs, source positions, and timestamps form the video representation, including Qwen's auxiliary DeepStack streams. Acquisition sees neither downstream questions nor answer options. The frozen language model subsequently answers from the retained representation.</p>
+<p>Multiple questions therefore share visual-acquisition cost. Questions and options still require processing; it does not mean all questions are answered with a single language-model execution. This gathers evidence for potential questions rather than searching online for the current question's answer region.</p>
+<h3 id="section-9">Step 5: adapt the visual encoder, then train the gaze predictor</h3>
+<p>Stage one trains visual LoRA using video multiple-choice QA to adapt to sparse, warped inputs. Views mix stored preliminary-predictor trajectories and random locations. Stage two freezes the adapted encoder and trains the final gaze predictor. The language model stays frozen throughout.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Stage</th>
+<th>Training volume</th>
+<th>Trainable components and key settings</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Visual adaptation</td>
+<td>13,091 videos, 142,108 questions</td>
+<td>17.7M LoRA parameters, rank 32; present each question group once at each of two warp strengths</td>
+</tr>
+<tr>
+<td>Gaze learning</td>
+<td>8,934 videos, 385,246 labeled decisions</td>
+<td>2.72M predictor parameters, 10,000 updates; 16 episodes per update</td>
+</tr>
+</tbody>
+</table></div><p><em>Source: Appendix A.4, PDF pages 14–15. Video counts are within each stage; overlap prevents summing them as independent videos. Both 8B stages use four NVIDIA L20X GPUs. Complete GPU duration and expenditure are not reported.</em></p>
+<p>The offline teacher is <strong>GPT-6.1-Sol</strong>. It receives up to three recent higher-resolution past/current frames, a low-resolution current view, and the next observation's timestamps. It receives neither future pixels nor downstream questions and proposes up to three ranked candidate locations.</p>
+<p>Training retains multiple acceptable targets. Target mass supervises box routing, while a weighted target density supervises coordinates within boxes, rather than first averaging positions. Two valid objects on opposite sides might otherwise average to irrelevant space in the middle; this is our teaching example for the loss motivation.</p>
+<p>Teacher forcing decreases from 0.5 to zero during the first half of training. The second half continues supervised learning on observations induced by the predictor's own choices. Inference needs no teacher, but the method requires training; richer offline teacher views should not be confused with student-visible online evidence.</p>
+<h2 id="section-10">5. Experiments: overall effectiveness before component contributions</h2>
+<h3 id="section-11">Main evaluation: video multiple-choice QA on eight benchmarks</h3>
+<p>The main backbone is Qwen3-VL-8B-Instruct, evaluated on <strong>12,993 clips and 39,141 questions</strong>. Answers select the option letter with the highest next-token logit. Results are multiple-choice accuracies, not human preference ratings. Video-MME uses no subtitles. The paper checks disjoint training/evaluation video identifiers, but training splits from some benchmarks are used; not every benchmark represents an entirely unseen domain.</p>
+<p>Table 1 compares complete methods. All entries below are accuracy percentages, higher-is-better. A nominal 1× budget corresponds to 16 LLM visual tokens per frame pair.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Method</th>
+<th style="text-align:right">Input patches</th>
+<th>LLM tokens</th>
+<th style="text-align:right">HRVideoBench</th>
+<th style="text-align:right">MME-VideoOCR</th>
+<th style="text-align:right">Perception Test</th>
+<th style="text-align:right">TOMATO</th>
+<th style="text-align:right">MotionBench</th>
+<th style="text-align:right">TempCompass</th>
+<th style="text-align:right">NExT-QA</th>
+<th style="text-align:right">Video-MME</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dense Uniform</td>
+<td style="text-align:right">256</td>
+<td>4×</td>
+<td style="text-align:right">51.50</td>
+<td style="text-align:right">56.32</td>
+<td style="text-align:right">69.05</td>
+<td style="text-align:right">33.56</td>
+<td style="text-align:right">57.75</td>
+<td style="text-align:right">72.59</td>
+<td style="text-align:right">81.78</td>
+<td style="text-align:right">68.26</td>
+</tr>
+<tr>
+<td>Average Pooling</td>
+<td style="text-align:right">256</td>
+<td>1×</td>
+<td style="text-align:right">48.50</td>
+<td style="text-align:right">46.98</td>
+<td style="text-align:right">62.89</td>
+<td style="text-align:right">30.39</td>
+<td style="text-align:right">53.12</td>
+<td style="text-align:right">71.39</td>
+<td style="text-align:right">78.58</td>
+<td style="text-align:right">62.96</td>
+</tr>
+<tr>
+<td>Medoid Selection</td>
+<td style="text-align:right">256</td>
+<td>1×</td>
+<td style="text-align:right">50.50</td>
+<td style="text-align:right">49.93</td>
+<td style="text-align:right">66.18</td>
+<td style="text-align:right">31.20</td>
+<td style="text-align:right">55.14</td>
+<td style="text-align:right">70.70</td>
+<td style="text-align:right">79.75</td>
+<td style="text-align:right">63.96</td>
+</tr>
+<tr>
+<td>Random Drop</td>
+<td style="text-align:right">256</td>
+<td>1×</td>
+<td style="text-align:right">51.50</td>
+<td style="text-align:right">49.66</td>
+<td style="text-align:right">66.93</td>
+<td style="text-align:right">29.51</td>
+<td style="text-align:right">53.95</td>
+<td style="text-align:right">69.18</td>
+<td style="text-align:right">79.51</td>
+<td style="text-align:right">64.15</td>
+</tr>
+<tr>
+<td>EVS</td>
+<td style="text-align:right">256</td>
+<td>1×</td>
+<td style="text-align:right">52.50</td>
+<td style="text-align:right">53.02</td>
+<td style="text-align:right">66.54</td>
+<td style="text-align:right">30.12</td>
+<td style="text-align:right">54.42</td>
+<td style="text-align:right">69.11</td>
+<td style="text-align:right">79.34</td>
+<td style="text-align:right">66.19</td>
+</tr>
+<tr>
+<td>DivPrune</td>
+<td style="text-align:right">256</td>
+<td>1×</td>
+<td style="text-align:right">53.00</td>
+<td style="text-align:right">50.55</td>
+<td style="text-align:right">66.51</td>
+<td style="text-align:right">30.80</td>
+<td style="text-align:right">55.07</td>
+<td style="text-align:right">69.18</td>
+<td style="text-align:right">79.57</td>
+<td style="text-align:right">65.48</td>
+</tr>
+<tr>
+<td>V-CAST</td>
+<td style="text-align:right">256</td>
+<td>1×</td>
+<td style="text-align:right">53.50</td>
+<td style="text-align:right">49.73</td>
+<td style="text-align:right">66.83</td>
+<td style="text-align:right">30.73</td>
+<td style="text-align:right">54.54</td>
+<td style="text-align:right">69.81</td>
+<td style="text-align:right">79.17</td>
+<td style="text-align:right">64.33</td>
+</tr>
+<tr>
+<td>AutoGaze</td>
+<td style="text-align:right">144</td>
+<td>1×</td>
+<td style="text-align:right">49.50</td>
+<td style="text-align:right">43.20</td>
+<td style="text-align:right">58.06</td>
+<td style="text-align:right">25.00</td>
+<td style="text-align:right">48.34</td>
+<td style="text-align:right">58.42</td>
+<td style="text-align:right">76.33</td>
+<td style="text-align:right">53.85</td>
+</tr>
+<tr>
+<td>OneVision</td>
+<td style="text-align:right">64</td>
+<td>1×</td>
+<td style="text-align:right">48.00</td>
+<td style="text-align:right">44.51</td>
+<td style="text-align:right">60.31</td>
+<td style="text-align:right">28.37</td>
+<td style="text-align:right">52.65</td>
+<td style="text-align:right">69.30</td>
+<td style="text-align:right">79.26</td>
+<td style="text-align:right">58.96</td>
+</tr>
+<tr>
+<td>Ocula</td>
+<td style="text-align:right">64</td>
+<td>1×</td>
+<td style="text-align:right">50.50</td>
+<td style="text-align:right">49.31</td>
+<td style="text-align:right">68.53</td>
+<td style="text-align:right">34.57</td>
+<td style="text-align:right">56.46</td>
+<td style="text-align:right">70.25</td>
+<td style="text-align:right">80.09</td>
+<td style="text-align:right">62.30</td>
+</tr>
+</tbody>
+</table></div><p><em>Source: Table 1, PDF page 6. AutoGaze and OneVision patch counts are normalized to nominal token budgets. They use their released backbones and acquisition pipelines under per-video token caps, not a fully shared-backbone ablation.</em></p>
+<p>Ocula exceeds every tested token-pruning method on <strong>Perception Test, TOMATO, MotionBench, and NExT-QA</strong>, but not the other four benchmarks. For example, EVS scores <strong>53.02%</strong> on OCR versus <strong>49.31%</strong>, and <strong>66.19%</strong> on Video-MME versus <strong>62.30%</strong>. Ocula beats both patch-selection systems on all eight benchmarks, but those differences compare entire systems rather than gaze alone.</p>
+<p>The strongest near-dense result is Perception Test: <strong>68.53% versus 69.05%</strong>, a <strong>0.52-percentage-point</strong> gap with roughly 75% fewer nominal input patches and LLM visual tokens. This does not establish preserved quality everywhere at one-quarter budget: Video-MME remains <strong>5.96 points</strong> below dense encoding.</p>
+<h3 id="section-12">Placement controls: which gains come from learned gaze?</h3>
+<p>The next table combines Table 2 with evaluation denominators. Counts refer to questions, not videos.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Benchmark</th>
+<th style="text-align:right">Questions</th>
+<th style="text-align:right">Uniform</th>
+<th style="text-align:right">Center</th>
+<th style="text-align:right">Random</th>
+<th style="text-align:right">Ocula</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>HRVideoBench</td>
+<td style="text-align:right">200</td>
+<td style="text-align:right">51.00</td>
+<td style="text-align:right">49.00</td>
+<td style="text-align:right">48.00</td>
+<td style="text-align:right">50.50</td>
+</tr>
+<tr>
+<td>MME-VideoOCR</td>
+<td style="text-align:right">1,456</td>
+<td style="text-align:right">45.47</td>
+<td style="text-align:right">46.36</td>
+<td style="text-align:right">48.28</td>
+<td style="text-align:right">49.31</td>
+</tr>
+<tr>
+<td>Perception Test</td>
+<td style="text-align:right">19,140</td>
+<td style="text-align:right">62.22</td>
+<td style="text-align:right">66.79</td>
+<td style="text-align:right">66.78</td>
+<td style="text-align:right">68.53</td>
+</tr>
+<tr>
+<td>TOMATO</td>
+<td style="text-align:right">1,484</td>
+<td style="text-align:right">30.59</td>
+<td style="text-align:right">33.83</td>
+<td style="text-align:right">33.69</td>
+<td style="text-align:right">34.57</td>
+</tr>
+<tr>
+<td>MotionBench</td>
+<td style="text-align:right">4,017</td>
+<td style="text-align:right">53.02</td>
+<td style="text-align:right">55.64</td>
+<td style="text-align:right">55.76</td>
+<td style="text-align:right">56.46</td>
+</tr>
+<tr>
+<td>TempCompass</td>
+<td style="text-align:right">1,580</td>
+<td style="text-align:right">69.75</td>
+<td style="text-align:right">69.49</td>
+<td style="text-align:right">70.76</td>
+<td style="text-align:right">70.25</td>
+</tr>
+<tr>
+<td>NExT-QA</td>
+<td style="text-align:right">8,564</td>
+<td style="text-align:right">76.93</td>
+<td style="text-align:right">79.16</td>
+<td style="text-align:right">79.19</td>
+<td style="text-align:right">80.09</td>
+</tr>
+<tr>
+<td>Video-MME</td>
+<td style="text-align:right">2,700</td>
+<td style="text-align:right">62.44</td>
+<td style="text-align:right">61.37</td>
+<td style="text-align:right">61.96</td>
+<td style="text-align:right">62.30</td>
+</tr>
+</tbody>
+</table></div><p><strong>Uniform uses original pretrained weights. Center, Random, and Ocula share the adapted encoder, warp, schedule, and budget.</strong> Differences from Uniform combine adaptation, spatial warping, and placement. Center and Random more directly test learned placement.</p>
+<p>Ocula beats Uniform on six benchmarks and loses on two. It beats Center on all eight and Random on seven, losing by <strong>0.51 points</strong> on TempCompass. Equal-weight benchmark means improve <strong>1.30 and 0.95 points</strong> over Center and Random, respectively; these are not pooled-question improvements.</p>
+<p>Effects vary by subtask. Explanatory Perception Test questions gain <strong>11.99 points</strong> over Uniform, still including adaptation effects; predictive questions tie Uniform. A separately trained 4B model beats Center on seven benchmarks and ties one, while beating Random on eight. This extends to another size in the same family, not every visual architecture. Accuracy-difference intervals and significance tests are not reported.</p>
+<h3 id="section-13">Cost: 75.5% fewer visual FLOPs does not imply matching acquisition speedup</h3>
+<p>Measurements use RTX 4090, bfloat16, and batch size one: 12 videos per benchmark, one question each, for 96 questions with three timed passes. <strong>Video decoding is excluded.</strong> Vision includes sampling and encoding; Selector is per-pair selection or gaze prediction; Answer includes per-question LLM prefill and option scoring. Per-pair and per-question units cannot be added directly.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Method</th>
+<th style="text-align:right">GFLOPs per pair</th>
+<th style="text-align:right">Vision, ms/pair</th>
+<th style="text-align:right">Selector, ms/pair</th>
+<th style="text-align:right">Answer, ms/question</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Dense Uniform</td>
+<td style="text-align:right">226.7</td>
+<td style="text-align:right">16.4</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">355</td>
+</tr>
+<tr>
+<td>Average Pooling</td>
+<td style="text-align:right">226.7</td>
+<td style="text-align:right">16.4</td>
+<td style="text-align:right">0.5</td>
+<td style="text-align:right">141</td>
+</tr>
+<tr>
+<td>Medoid Selection</td>
+<td style="text-align:right">226.7</td>
+<td style="text-align:right">16.3</td>
+<td style="text-align:right">0.7</td>
+<td style="text-align:right">141</td>
+</tr>
+<tr>
+<td>Random Drop</td>
+<td style="text-align:right">226.7</td>
+<td style="text-align:right">16.3</td>
+<td style="text-align:right">0.4</td>
+<td style="text-align:right">140</td>
+</tr>
+<tr>
+<td>EVS</td>
+<td style="text-align:right">226.7</td>
+<td style="text-align:right">16.4</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">150</td>
+</tr>
+<tr>
+<td>DivPrune</td>
+<td style="text-align:right">226.7</td>
+<td style="text-align:right">16.3</td>
+<td style="text-align:right">1.6</td>
+<td style="text-align:right">141</td>
+</tr>
+<tr>
+<td>V-CAST</td>
+<td style="text-align:right">226.7</td>
+<td style="text-align:right">16.2</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">168</td>
+</tr>
+<tr>
+<td>Uniform</td>
+<td style="text-align:right">55.3</td>
+<td style="text-align:right">13.7</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">142</td>
+</tr>
+<tr>
+<td>Ocula</td>
+<td style="text-align:right">55.5</td>
+<td style="text-align:right">17.9</td>
+<td style="text-align:right">0.9</td>
+<td style="text-align:right">141</td>
+</tr>
+</tbody>
+</table></div><p><em>Source: Table 3, PDF page 7, and Appendix B.5. Dashes follow the source and do not justify independently assigning zero cost to work fused into other stages.</em></p>
+<p>The change from <strong>226.7 to 55.5 GFLOPs</strong> saves approximately <strong>75.5%</strong>. Yet Ocula acquisition takes about <strong>17.9 + 0.9 = 18.8 ms/pair</strong>, roughly <strong>5.1 ms</strong> more than sparse Uniform's 13.7 ms and not faster than the 16.4-ms dense vision stage. The appendix notes underutilization in small-batch ViT execution; warp layout and antialiased resampling alone account for about 4.0 ms.</p>
+<p>Ocula's 141-ms answer stage is shorter than Dense Uniform's 355 ms because the LLM receives fewer tokens. <strong>That is not a demonstrated 2.5-times speedup of the entire video system.</strong> Total time also depends on frame pairs, questions, and reuse of acquisition.</p>
+<h3 id="section-14">Diagnostic: does allocating detail near evidence recover answers?</h3>
+<p>From ViCaS questions outside the visual QA adaptation set, the authors select cases that dense uniform sampling answers correctly and sparse uniform sampling misses. Decodability and usable evidence requirements leave <strong>2,000 questions from 1,735 source videos</strong>. All conditions share the adapted encoder, warp, and sparse budget.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Placement</th>
+<th>Uses question-specific evidence annotations?</th>
+<th style="text-align:right">Recovered / 2,000</th>
+<th style="text-align:right">Recovery</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Random</td>
+<td>No</td>
+<td style="text-align:right">733</td>
+<td style="text-align:right">36.65%</td>
+</tr>
+<tr>
+<td>Center</td>
+<td>No</td>
+<td style="text-align:right">799</td>
+<td style="text-align:right">39.95%</td>
+</tr>
+<tr>
+<td>Ocula</td>
+<td>No</td>
+<td style="text-align:right">823</td>
+<td style="text-align:right">41.15%</td>
+</tr>
+<tr>
+<td>Off, away from evidence</td>
+<td>Yes</td>
+<td style="text-align:right">699</td>
+<td style="text-align:right">34.95%</td>
+</tr>
+<tr>
+<td>On, near evidence</td>
+<td>Yes</td>
+<td style="text-align:right">918</td>
+<td style="text-align:right">45.90%</td>
+</tr>
+</tbody>
+</table></div><p><em>Source: Appendix D.2, Table D.1, PDF page 23.</em></p>
+<p>On recovers <strong>219 more answers, or 10.95 points</strong>, than Off. This supports the influence of allocating fine sampling near relevant regions in the same frames. Without question or evidence annotations, Ocula recovers <strong>90 more answers than Random, or 4.50 points</strong>, and <strong>24 more than Center, or 1.20 points</strong>.</p>
+<p>This diagnostic is selected for sparse-uniform failures. <strong>41.15% is not full-dataset accuracy.</strong> On and Off use privileged evidence, not deployable question-independent acquisition policies. Off still covers the whole frame coarsely and need not make evidence completely invisible.</p>
+<figure class="blog-figure"><a class="article-figure" href="../../../assets/img/blog/ocula/recovery.png" target="_blank" rel="noopener noreferrer" title="View full-size figure"><img src="../../../assets/img/blog/ocula/recovery.png" alt="Local detail and answer examples under different gaze placements" loading="lazy" decoding="async"></a><figcaption>Figure 3. Original Figure 8, PDF page 8. Selected cases where Ocula is correct and all three other policies are wrong. Insets compare sampling of the same source region. Multipliers denote local linear sampling density, not total token growth or accuracy gains. Original figure rendered as PNG without redrawing.</figcaption></figure>
+<h3 id="section-15">Budgets and variants: stronger focus is not always better</h3>
+<p>At the same nominal token rate, the authors compare pair allocations of “32 patches / 0.3 seconds,” “64 / 0.6 seconds,” and “128 / 1.2 seconds.” More patches with fewer observations improve all eight benchmarks in these settings. Frequent coarse views do not fully compensate for lost detail. Actual token counts vary with grid rounding and frame caps; these are not equal-FLOPs or equal-latency experiments.</p>
+<p>Increasing alpha from 0.43 to 0.60 raises MotionBench by <strong>1.02 points</strong> but lowers HRVideoBench by <strong>2.00 points</strong>, with smaller changes elsewhere. Focusing more tightly sacrifices peripheral detail and offers no universal gain. Preliminary-trajectory versus final-predictor comparisons also change supervision and features, so they do not independently isolate recurrent memory or one loss term.</p>
+<h2 id="section-16">6. Our reflections</h2>
+<h3 id="section-17">Topic: what this field is studying</h3>
+<p>The object of study is information acquisition: letting previous evidence guide limited sampling before a representation is formed. Its value is making evidence acquisition a learned decision while retaining information useful for multiple future questions.</p>
+<h3 id="section-18">Limitations: what remains unresolved</h3>
+<p>First, question-independent acquisition enables reuse but can miss a later question's needed region, with no second chance in a changing scene. Second, adaptation and placement need separate evaluation; existing controls do not isolate every internal component, and statistical uncertainty remains unreported. Third, lower FLOPs do not translate proportionally into latency benefits; warping and deployment concurrency affect the trade-off.</p>
+<h3 id="section-19">Directions: how these issues could be tested</h3>
+<p>For the first issue, add question-triggered observations to a general representation and estimate evidence sufficiency, testing brief targets that disappear before revisiting. For the second, fix adaptation and training data while removing memory, geometry, or ranked supervision individually; report paired effects and source-video-clustered uncertainty. For the third, compare spatial and temporal allocations under matched latency and energy across batches, devices, and multi-question reuse. These are our proposed investigations.</p>
+<p><em>Sources: <a href="https://arxiv.org/abs/2612.02359v1" target="_blank" rel="noopener noreferrer">paper v1</a>, author source files, <a href="https://ocula-asp.github.io/" target="_blank" rel="noopener noreferrer">project page</a>, and the <a href="https://github.com/hku-sail/Ocula/tree/382884a97447f563446ad729a15f989944c7a443" target="_blank" rel="noopener noreferrer">official repository</a> overview and architecture documentation. No model training or benchmark rerun was performed. Our Figures 1–3 reproduce original Figures 2, 3, and 8 by Bixing Wu and colleagues and relevant video rights holders, without redrawing, for scholarly explanation. The arXiv v1 uses a non-exclusive distribution license; paper figures are not labeled as Apache-2.0 merely because the code repository uses that license.</em></p>
+</article><div class="article-note">From research and reading notes. Interpret reported findings within the original settings, separately from our analyses, proposals, and illustrative examples.</div></div><aside class="article-toc" aria-label="Table of contents"><h2>On this page</h2><ol><li><a href="#section-1">1. Topic: detail, frequency, and duration in video understanding</a></li><li><a href="#section-2">2. Related work: from selecting encoded tokens to allocating observations</a></li><li><a href="#section-3">3. Questions: how can limited observations guide future observations?</a></li><li><a href="#section-4">4. Method: sample, encode, and predict the next gaze</a></li><li><a href="#section-10">5. Experiments: overall effectiveness before component contributions</a></li><li><a href="#section-16">6. Our reflections</a></li></ol><a href="../">← Blog</a></aside></div><section class="related-writing"><h2>Keep reading</h2><a href="../gameasgbench/"><span>Paper reading</span><strong>GameASG-Bench: did the game-generation agent deliver complete behavior?</strong><i aria-hidden="true">↗</i></a><a href="../visionweave/"><span>Paper reading</span><strong>VisionWeave: learning where visual detail is worth keeping</strong><i aria-hidden="true">↗</i></a><a href="../vharness/"><span>Paper reading</span><strong>VHarness: visual reasoning as callable tools for coding agents</strong><i aria-hidden="true">↗</i></a></section></main><footer class="site-footer"><p>© 2026 Linhao Wang <span class="footer-divider">/</span> <span class="lang-zh">更新于 2026 年 11 月</span><span class="lang-en" lang="en">Updated November 2026</span><br><span class="template-credit"><a class="" href="https://github.com/wzsyyh/luka-homepage-template" target="_blank" rel="noopener noreferrer">Luka Homepage Template<span aria-hidden="true"> ↗</span></a> by Yuheng Yang</span></p></footer><script src="../../../assets/js/homepage.js"></script><script src="../../../assets/js/article.js"></script><script src="../../../assets/js/reading-comments.js" defer></script><script src="https://hypothes.is/embed.js" async></script></body></html>
