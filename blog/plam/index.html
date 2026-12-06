@@ -1,0 +1,165 @@
+<!doctype html><html lang="zh-CN" data-locale="zh"><head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PlaM：用视觉遮蔽选层，免训练合并多模态模型 | Linhao Wang</title>
+  <meta name="description" content="先用视觉 token 遮蔽找到表现平台，再合并后层注意力投影。解读五个骨干的主实验、选参成本与视觉注意力证据。">
+  <meta name="theme-color" content="#f7fbff">
+  <meta property="og:title" content="PlaM：用视觉遮蔽选层，免训练合并多模态模型">
+  <meta property="og:description" content="先用视觉 token 遮蔽找到表现平台，再合并后层注意力投影。解读五个骨干的主实验、选参成本与视觉注意力证据。">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="../../assets/img/favicon.svg" type="image/svg+xml">
+  <script src="../../assets/js/preferences.js"></script>
+  <link rel="stylesheet" href="../../assets/css/theme-luka.css">
+  <link rel="stylesheet" href="../../assets/css/personal.css">
+<link rel="stylesheet" href="../../assets/css/blog.css"><link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css"><link rel="alternate" hreflang="en" href="../../en/blog/plam/"><link rel="canonical" href="https://goya4140.github.io/blog/plam/"></head><body class="theme-luka blog-page article-page" data-page="article" data-title-zh="PlaM：用视觉遮蔽选层，免训练合并多模态模型" data-title-en="PlaM: using visual masking to guide training-free model merging" data-language-url="../../en/blog/plam/"><div class="reading-progress" aria-hidden="true"></div><a class="skip-link" href="#article-content">跳至正文</a><nav class="top-nav" aria-label="Main navigation"><div class="nav-container"><a class="wordmark" href="../../">LW<span class="wordmark-dot">.</span><span class="nav-caption"><span class="lang-zh">个人主页</span><span class="lang-en" lang="en">PERSONAL HOMEPAGE</span></span></a><div class="nav-right"><nav class="page-nav" aria-label="Pages"><a href="../../" class="page-link"><span class="lang-zh">主页</span><span class="lang-en" lang="en">Home</span></a><a href="../" class="page-link" aria-current="page">Blog</a></nav><a class="nav-contact" href="mailto:wanglinhao4140@gmail.com"><span class="lang-zh">联系我</span><span class="lang-en" lang="en">Get in touch</span> <span aria-hidden="true">↗</span></a><button id="languageToggle" class="language-toggle" aria-label="Switch to English">EN</button><button id="themeToggle" class="theme-toggle" aria-label="切换深色模式" aria-pressed="false"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button></div></div></nav><main class="article-main"><a class="article-back" href="../">← 全部文章</a><header class="article-header"><div class="post-meta"><span class="post-kind">论文阅读</span><span>约 8 分钟</span><span>中文原稿</span><time datetime="2026-12-06">2026-12-06</time></div><div class="article-heading-layout has-art"><div><h1>PlaM：用视觉遮蔽选层，免训练合并多模态模型</h1><p class="article-summary">先用视觉 token 遮蔽找到表现平台，再合并后层注意力投影。解读五个骨干的主实验、选参成本与视觉注意力证据。</p><div class="post-topics"><span>人工智能</span><span>多模态模型</span><span>论文阅读</span></div></div><a class="article-heading-art" href="../../assets/img/blog/plam/masking-curves.png" target="_blank" rel="noopener"><img class="article-heading-image" src="../../assets/img/blog/plam/masking-curves.png" alt="PlaM：用视觉遮蔽选层，免训练合并多模态模型" width="3072" height="1536" loading="lazy" decoding="async"><span>点击查看大图 ↗</span></a></div><div class="article-paper"><span>阅读论文</span><a href="https://arxiv.org/abs/2601.07645v1" target="_blank" rel="noopener noreferrer">PlaM: Training-Free Plateau-Guided Model Merging for Better Visual Grounding in MLLMs ↗</a><small>Findings of ACL 2026</small></div></header><div class="article-layout"><div class="article-column"><details class="mobile-toc"><summary>本文目录</summary><ol><li><a href="#section-1">一、课题解读：多模态模型怎样把看见的内容用到答案里</a></li><li><a href="#section-2">二、相关文献解读：诊断视觉信息流，再决定改哪里</a></li><li><a href="#section-3">三、研究问题解读：哪些层值得合并</a></li><li><a href="#section-4">四、方法解读：先做遮蔽扫描，再合并后层注意力</a></li><li><a href="#section-8">五、实验设计与结果</a></li><li><a href="#section-12">六、我们自己的思考</a></li></ol></details><article class="article-prose" id="article-content" data-article-id="plam" lang="zh-CN"><p>给多模态模型一张钟表照片，能看见指针只是第一步。它还要理解问题问的是「六点过几分」，找到相关的指针，然后据此作答。PlaM 的做法是先测量图像信息在哪些层对答案最有用，再把对应语言模型的部分权重合并回多模态模型。整个改动发生在已有检查点上，无需再做梯度训练。</p>
+<h2 id="section-1">一、课题解读：多模态模型怎样把看见的内容用到答案里</h2>
+<p>图像经过视觉编码器和投影模块，变成语言解码器可读取的视觉 token。文字问题和视觉 token 一起进入解码器。模型要识别场景里的细节，还得依据问题筛选证据。例如看钟表时，「几点」与「分针指向哪个数字」用的是同一张图，却要求不同的判断。</p>
+<p>有两条路径可以把图像信息传到答案。一条是生成答案时直接关注视觉 token。另一条是较早的层把视觉线索写进问题 token 的隐藏状态，后续层再从这些状态读取。同样的正确答案可能依赖不同路径。要理解模型在哪些层用到了视觉信息，可以主动切断直接读取路径，看答案表现随切断位置怎样变化。</p>
+<h2 id="section-2">二、相关文献解读：诊断视觉信息流，再决定改哪里</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
+<tr>
+<th>工作</th>
+<th>与 PlaM 的关系</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Kaduri 等人的视觉信息阻断</td>
+<td>用注意力干预分析图像信息怎样经过问题 token 影响生成结果，并观察到中间层对跨模态信息流的重要性。<a href="https://vision-of-vlm.github.io/" target="_blank" rel="noopener noreferrer">CVPR 2025 项目页</a></td>
+</tr>
+<tr>
+<td>Ratzlaff 等人的免训练合并</td>
+<td>比较 LLaVA 的语言骨干在多模态调优前后的八项纯文本任务，发现变化依赖骨干与任务，并用权重合并缓解部分退化。<a href="https://arxiv.org/abs/2412.03467" target="_blank" rel="noopener noreferrer">原论文</a></td>
+</tr>
+<tr>
+<td>Model Soups</td>
+<td>展示如何把多个微调检查点的参数平均成一个可部署的模型，为直接操作权重提供了参照。<a href="https://proceedings.mlr.press/v162/wortsman22a.html" target="_blank" rel="noopener noreferrer">ICML 2022 原论文</a></td>
+</tr>
+</tbody>
+</table></div><p>PlaM 把层级诊断和权重合并连起来。它用视觉遮蔽曲线挑选合并位置，再检验选出的层是否比早层、中层或全层更合适。</p>
+<h2 id="section-3">三、研究问题解读：哪些层值得合并</h2>
+<p>按论文第 3 至 6 节，可以把问题归纳为三项。</p>
+<ol>
+<li>随着开放给视觉 token 的层数增加，哪些层带来明显的视觉任务收益，何时开始趋于平稳？</li>
+<li>从平台附近开始合并语言权重，能否提高原多模态模型的分数，并在不同合并位置的对照中获得更好的表现？</li>
+<li>合并后，问题和答案 token 怎样重新分配视觉注意力？这种变化能在多大程度上解释答题表现？</li>
+</ol>
+<h2 id="section-4">四、方法解读：先做遮蔽扫描，再合并后层注意力</h2>
+<h3 id="section-5">第一步：逐层推迟切断视觉访问的起点</h3>
+<p>选一个截止层 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi></mrow><annotation encoding="application/x-tex">k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span></span></span></span>。解码器在第 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi></mrow><annotation encoding="application/x-tex">k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span></span></span></span> 层之前照常处理视觉和文本。从 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi></mrow><annotation encoding="application/x-tex">k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span></span></span></span> 层开始，将图像 token 的位置排除在注意力键和值之外。较早层已经写进文字隐藏状态里的图像信息可以继续向后传播。设模型共有 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>L</mi></mrow><annotation encoding="application/x-tex">L</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal">L</span></span></span></span> 层，<span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi><mo>=</mo><mi>L</mi><mo>+</mo><mn>1</mn></mrow><annotation encoding="application/x-tex">k=L+1</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7667em;vertical-align:-0.0833em;"></span><span class="mord mathnormal">L</span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.6444em;"></span><span class="mord">1</span></span></span></span> 就是完全不遮蔽的原模型。</p>
+<p>改变 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>k</mi></mrow><annotation encoding="application/x-tex">k</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6944em;"></span><span class="mord mathnormal" style="margin-right:0.0315em;">k</span></span></span></span> 并重新评测，得到分数随直接视觉访问深度变化的曲线。论文观察到许多曲线呈现前段增益有限、中段上升较快、后段趋平的形态。平台的含义是，在现有设置下，多开放几层直接访问图像 token，分数变化较小。这个结果与图像信息已传入其他隐藏状态的解释相容。</p>
+<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/plam/masking-curves.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/plam/masking-curves.png" alt="五种模型在多个基准上随视觉遮蔽起点变化的分数" loading="lazy" decoding="async"></a><figcaption>原论文图 2 · 横轴向右意味着允许更多层直接访问图像 token。各面板纵轴使用对应基准指标，读曲线形状时留意量尺。来源为 ACL 正式版 PDF 第 5 页，原图裁取。</figcaption></figure>
+<h3 id="section-6">第二步：在平台附近找合并起点</h3>
+<p>作者把曲线由陡变缓的拐点记为 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msup><mi>k</mi><mo>⋆</mo></msup></mrow><annotation encoding="application/x-tex">k^\star</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6944em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.6887em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mbin mtight">⋆</span></span></span></span></span></span></span></span></span></span></span>，在附近试验候选起点 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>k</mi><mn>0</mn></msub></mrow><annotation encoding="application/x-tex">k_0</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0315em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">0</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>，再合并 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>k</mi><mn>0</mn></msub></mrow><annotation encoding="application/x-tex">k_0</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0315em;">k</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0315em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">0</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 到最后一层。附录表 2 给出的设置因模型和基准而异。以 36 层的 Qwen2.5-VL-3B 为例，RealWorldQA 的起点为第 27 层，MMStar 为第 22 层。</p>
+<h3 id="section-7">第三步：只混合目标层的 Q、K、V、O 投影</h3>
+<p>对目标层中同名且兼容的自注意力投影，分别取原始语言模型的权重 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mrow><mi mathvariant="normal">L</mi><mi mathvariant="normal">M</mi></mrow></msub></mrow><annotation encoding="application/x-tex">W_{\rm LM}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">W</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight"><span class="mord mathrm mtight">LM</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 和多模态权重 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">L</mi></mrow></msub></mrow><annotation encoding="application/x-tex">W_{\rm VL}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">W</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight"><span class="mord mathrm mtight">VL</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span>。新权重按 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><msub><mi>W</mi><mrow><mi mathvariant="normal">m</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">r</mi><mi mathvariant="normal">g</mi><mi mathvariant="normal">e</mi><mi mathvariant="normal">d</mi></mrow></msub><mo>=</mo><msub><mi>λ</mi><mn>1</mn></msub><msub><mi>W</mi><mrow><mi mathvariant="normal">L</mi><mi mathvariant="normal">M</mi></mrow></msub><mo>+</mo><msub><mi>λ</mi><mn>2</mn></msub><msub><mi>W</mi><mrow><mi mathvariant="normal">V</mi><mi mathvariant="normal">L</mi></mrow></msub></mrow><annotation encoding="application/x-tex">W_{\rm merged}=\lambda_1 W_{\rm LM}+\lambda_2 W_{\rm VL}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.9694em;vertical-align:-0.2861em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">W</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3361em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight"><span class="mord mathrm mtight">merged</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2861em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">λ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">1</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">W</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight"><span class="mord mathrm mtight">LM</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8444em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">λ</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">2</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.1389em;">W</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-left:-0.1389em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight"><span class="mord mathrm mtight">VL</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span></span></span></span> 计算。系数可以分别选择，附录中的配置允许两者之和偏离 1。第 4 节写的搜索范围为 0.0–1.0，但附录表 2 列出了大于 1 的系数，复现时应保留这个差异。视觉编码器、投影模块以及未选中的解码器参数保留多模态检查点的权重。</p>
+<p>这样得到的是一个可直接推理的检查点。遮蔽用于诊断选层，部署时仍可使用图像 token。训练预算省在没有反向传播和优化器更新。事前仍要运行遮蔽评测，并搜索合并位置和系数。</p>
+<h2 id="section-8">五、实验设计与结果</h2>
+<h3 id="section-9">主实验：五个骨干上的整体效果</h3>
+<p>论文比较了原多模态检查点、早层合并、中层合并、全层合并与 PlaM。五个骨干来自 LLaVA、Qwen2.5-VL 和 Qwen3-VL，规模横跨 3B 至 8B。作者用 lmms-eval 评测九项基准设置，其中 MMBench 的中英文分别计入，MME 则在表中分成认知与感知两列，因此共有 <strong>10 个报告指标</strong>。MMStar 包含 1,500 道人工筛选题，SEED-Bench-2-Plus 约有 2,300 道人工标注选择题。这里的人工参与用于题目构建，报告结果由各基准的评测流程计算。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
+<tr>
+<th>骨干</th>
+<th style="text-align:right">MMStar</th>
+<th style="text-align:right">MME-C</th>
+<th style="text-align:right">MME-P</th>
+<th style="text-align:right">MMMU</th>
+<th style="text-align:right">MMB-EN</th>
+<th style="text-align:right">MMB-CN</th>
+<th style="text-align:right">GQA</th>
+<th style="text-align:right">SEED-2-Plus</th>
+<th style="text-align:right">RealWorldQA</th>
+<th style="text-align:right">POPE</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>LLaVA-v1.5-7B</td>
+<td style="text-align:right">+1.52</td>
+<td style="text-align:right">+15.00</td>
+<td style="text-align:right">+6.41</td>
+<td style="text-align:right">+0.56</td>
+<td style="text-align:right">+1.00</td>
+<td style="text-align:right">+0.34</td>
+<td style="text-align:right">+0.31</td>
+<td style="text-align:right">+1.94</td>
+<td style="text-align:right">+0.26</td>
+<td style="text-align:right">+0.61</td>
+</tr>
+<tr>
+<td>Qwen2.5-VL-3B</td>
+<td style="text-align:right">+1.80</td>
+<td style="text-align:right">+2.50</td>
+<td style="text-align:right">+14.80</td>
+<td style="text-align:right">+1.22</td>
+<td style="text-align:right">+1.80</td>
+<td style="text-align:right">+1.46</td>
+<td style="text-align:right">+0.14</td>
+<td style="text-align:right">+0.79</td>
+<td style="text-align:right">+4.58</td>
+<td style="text-align:right">+0.22</td>
+</tr>
+<tr>
+<td>Qwen2.5-VL-7B</td>
+<td style="text-align:right">+0.62</td>
+<td style="text-align:right">+8.93</td>
+<td style="text-align:right">+19.20</td>
+<td style="text-align:right">+1.22</td>
+<td style="text-align:right">+0.77</td>
+<td style="text-align:right">+1.46</td>
+<td style="text-align:right">+0.38</td>
+<td style="text-align:right">+0.66</td>
+<td style="text-align:right">+0.53</td>
+<td style="text-align:right">+0.97</td>
+</tr>
+<tr>
+<td>Qwen3-VL-4B</td>
+<td style="text-align:right">+0.61</td>
+<td style="text-align:right">+22.86</td>
+<td style="text-align:right">+10.92</td>
+<td style="text-align:right">+1.22</td>
+<td style="text-align:right">+1.12</td>
+<td style="text-align:right">+0.69</td>
+<td style="text-align:right">+0.04</td>
+<td style="text-align:right">+0.57</td>
+<td style="text-align:right">+0.79</td>
+<td style="text-align:right">+0.19</td>
+</tr>
+<tr>
+<td>Qwen3-VL-8B</td>
+<td style="text-align:right">+1.76</td>
+<td style="text-align:right">+13.57</td>
+<td style="text-align:right">+9.03</td>
+<td style="text-align:right">+2.11</td>
+<td style="text-align:right">+0.34</td>
+<td style="text-align:right">+0.26</td>
+<td style="text-align:right">+0.23</td>
+<td style="text-align:right">+0.48</td>
+<td style="text-align:right">+1.21</td>
+<td style="text-align:right">+0.56</td>
+</tr>
+</tbody>
+</table></div><p><em>数据为表 1 的 PlaM 相对原多模态模型增量，正值表示改善。MME-C/P 使用原始分数，其余列为论文采用的百分制指标差值。各列量尺不同，保留分项结果。见<a href="https://arxiv.org/pdf/2601.07645v1#page=6" target="_blank" rel="noopener noreferrer">原论文表 1</a>。</em></p>
+<p>PlaM 比原模型提高 <strong>50 / 50</strong> 个表格条目。对比表内所有合并位置，它在 <strong>48 / 50</strong> 个条目独占最高。两个例外都在 Qwen2.5-VL-3B。MME-P 的早层合并得 1541.1841，PlaM 得 1538.2974。GQA 上 PlaM 与中层合并同为 60.14。</p>
+<p>看绝对分更容易感受提升幅度。Qwen2.5-VL-3B 的 RealWorldQA 从 <strong>60.13 到 64.71</strong>，Qwen3-VL-8B 的 MMMU 从 <strong>51.00 到 53.11</strong>。相对而言，GQA 上五个模型的增量落在 <strong>0.04 至 0.38</strong>，从表中点估计很难判断微小改善的稳定性。主表按模型和任务选用最优配置。论文没有明确给出一份统一配置在独立留出集上的结果，也没有为表中差值报告置信区间。</p>
+<h3 id="section-10">位置对照：早层、中层和全层合并会怎样</h3>
+<p>对表 1 按严格高于原模型计数，早层、中层和全层分别提高 <strong>20 / 50、18 / 50 和 19 / 50</strong> 个条目。以 LLaVA 的 MMBench 中文为例，原模型 <strong>55.5842</strong>，全层合并 <strong>41.1512</strong>，PlaM <strong>55.9278</strong>。这些结果支持合并位置很重要，也与中间层参与跨模态对齐的解释相容。平台选点本身的独立收益还可用等长随机区间和等搜索预算进一步检验。</p>
+<h3 id="section-11">机制分析：注意力变化提供了什么证据</h3>
+<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/plam/merge-and-attention.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/plam/merge-and-attention.png" alt="两个模型的视觉遮蔽得分及合并前后注意力分布" loading="lazy" decoding="async"></a><figcaption>原论文图 3 · 左列红点标出合并起点，右侧阴影标出合并区间。对照蓝色与橙色曲线，观察问题和答案 token 在各层分给视觉或文本的注意力。来源为 ACL 正式版 PDF 第 7 页，原图裁取。</figcaption></figure>
+<p>在 Qwen2.5-VL-3B 的 RealWorldQA 分析中，合并后部分后层的问题到视觉注意力质量从约 <strong>0.1</strong> 上升到约 <strong>0.3</strong>。这里的量是把分给图像 token 的权重加起来，再对观测的查询位置和注意力头做平均。作者还展示了 LLaVA 判断互扣金属环是否等大的个例，合并模型的热图更集中在圆环轮廓附近，答案也正确。曲线与案例支持「视觉访问方式变了」的解释。要验证某个区域是否真的决定了答案，可以进一步编辑该区域，看模型是否按预期改变判断。见<a href="https://aclanthology.org/2026.findings-acl.1056.pdf#page=7" target="_blank" rel="noopener noreferrer">正式版第 6 节与图 4</a>。</p>
+<h2 id="section-12">六、我们自己的思考</h2>
+<h3 id="section-13">课题思考：这个领域在研究什么</h3>
+<p>模型能接收图像，还要在回答时用对视觉证据。PlaM 提供了一种分层排查思路：先验证直接视觉访问在哪一段贡献最大，再检查哪些部位可以修改而保留已有的融合能力。做完干预再看表现，比单看注意力权重更接近可检验的判断。</p>
+<h3 id="section-14">局限问题思考：目前还存在哪些问题</h3>
+<ul>
+<li><strong>配置迁移。</strong> 起点与系数按模型和任务变化。任务外沿用同一配置时能保留多少收益，主表没有回答。</li>
+<li><strong>语言能力的直接测量。</strong> 合并后的多模态分数和注意力变化提供间接证据。要检验是否恢复了语言推理，还需要同一批检查点的纯文本结果。</li>
+<li><strong>视觉证据的因果性。</strong> 热图变集中可以伴随正确答题。还需测量修改被关注区域后，答案是否随视觉事实变化。</li>
+</ul>
+<h3 id="section-15">解决方案思考：这些问题有哪些解决方向</h3>
+<ul>
+<li><strong>固定配置做留出评测。</strong> 在校准集上选层和配权，冻结配置后评估新任务。给早层、中层、随机等长区间和平台引导的后层相同试验预算，同时记录选参成本。</li>
+<li><strong>并行测文字与视觉。</strong> 让原语言模型、原多模态模型和合并模型回答相同的纯文本题，以及带图和去图的配对问题，检查文字能力和视觉依赖各自怎样变化。</li>
+<li><strong>做局部反事实。</strong> 只移动指针或改变圆环尺寸，再用修改背景作为对照。统计正确翻转答案的比例，并量化注意力与任务相关区域的重合度。</li>
+</ul>
+<p><em>数据与方法以用户给出的 <a href="https://arxiv.org/abs/2601.07645v1" target="_blank" rel="noopener noreferrer">arXiv v1</a> 为准，主表与 <a href="https://aclanthology.org/2026.findings-acl.1056/" target="_blank" rel="noopener noreferrer">ACL 2026 Findings 正式版</a> 核对一致。插图取正式版，署名 Zijing Wang 等，© 2026 ACL，按 <a href="https://aclanthology.org/faq/copyright/" target="_blank" rel="noopener noreferrer">ACL Anthology 许可说明</a> 的 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a> 使用，仅裁去页面外围。作者提供了<a href="https://github.com/wzj1718/PlaM" target="_blank" rel="noopener noreferrer">项目仓库</a>。</em></p>
+</article><div class="article-note">整理自既有科研与阅读笔记。文献结果按原文设置理解，与笔记中的分析、建议及示例区分阅读。</div></div><aside class="article-toc" aria-label="本文目录"><h2>本文目录</h2><ol><li><a href="#section-1">一、课题解读：多模态模型怎样把看见的内容用到答案里</a></li><li><a href="#section-2">二、相关文献解读：诊断视觉信息流，再决定改哪里</a></li><li><a href="#section-3">三、研究问题解读：哪些层值得合并</a></li><li><a href="#section-4">四、方法解读：先做遮蔽扫描，再合并后层注意力</a></li><li><a href="#section-8">五、实验设计与结果</a></li><li><a href="#section-12">六、我们自己的思考</a></li></ol><a href="../">← Blog</a></aside></div><section class="related-writing"><h2>继续阅读</h2><a href="../globals/"><span>论文阅读</span><strong>Lobals：让多模态模型在隐空间回看视觉证据</strong><i aria-hidden="true">↗</i></a><a href="../ocula/"><span>论文阅读</span><strong>Ocula：先决定看哪里，再用稀疏采样理解视频</strong><i aria-hidden="true">↗</i></a><a href="../gameasgbench/"><span>论文阅读</span><strong>GameASG-Bench：游戏生成 Agent 真的交付了完整行为吗？</strong><i aria-hidden="true">↗</i></a></section></main><footer class="site-footer"><p>© 2026 Linhao Wang <span class="footer-divider">/</span> <span class="lang-zh">更新于 2026 年 11 月</span><span class="lang-en" lang="en">Updated November 2026</span><br><span class="template-credit"><a class="" href="https://github.com/wzsyyh/luka-homepage-template" target="_blank" rel="noopener noreferrer">Luka Homepage Template<span aria-hidden="true"> ↗</span></a> by Yuheng Yang</span></p></footer><script src="../../assets/js/homepage.js"></script><script src="../../assets/js/article.js"></script><script src="../../assets/js/reading-comments.js" defer></script><script src="https://hypothes.is/embed.js" async></script></body></html>

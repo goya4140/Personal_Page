@@ -169,6 +169,10 @@
     "ocula": {
       "source_sha256": "d1f73f267ef3fc5e79625d54e5fd4784c80b1f3dbbe0e5a938316546ac110f58",
       "english_sha256": "77923e92287a2eaaae5490632b6949d4cabb52c4c2ae6ffd55e10270c9fd47bc"
+    },
+    "plam": {
+      "source_sha256": "f548b92a4f6b383be387cc1f30446f5fa839bddca70961c84ffa32deb4c16b4c",
+      "english_sha256": "dab06364e744b47e3a2a7f1862bef53d1e6e0113bbdd545b762a889cd36c23ae"
     }
   }
 }

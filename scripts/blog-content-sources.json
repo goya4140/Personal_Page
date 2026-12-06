@@ -1,5 +1,21 @@
 [
   {
+    "slug": "plam",
+    "source": "https://arxiv.org/abs/2601.07645v1",
+    "source_pdf": "https://arxiv.org/pdf/2601.07645v1",
+    "source_pdf_sha256": "f2fa3b915a04d32c7f9fe936231548d98136d96fcd08b4cb41d70a759a98c853",
+    "figure_manifest": "assets/img/blog/plam/sources.json",
+    "imported_on": "2026-12-06",
+    "related_sources": [
+      "https://aclanthology.org/2026.findings-acl.1056/",
+      "https://github.com/wzj1718/PlaM",
+      "https://vision-of-vlm.github.io/",
+      "https://arxiv.org/abs/2412.03467",
+      "https://proceedings.mlr.press/v162/wortsman22a.html"
+    ],
+    "scope": "Complete bilingual six-section reading. Main results cross-checked against the proceedings version and reported across all 50 model-metric cells, with different units retained. Covers the masking intervention, plateau selection, attention-only weight merging, benchmark-specific search, early/middle/full-layer controls, and evidence limitations. Original Figures 2 and 3 come from the ACL proceedings. Paper results were not rerun."
+  },
+  {
     "slug": "ocula",
     "source": "https://arxiv.org/abs/2612.02359v1",
     "source_pdf": "https://arxiv.org/pdf/2612.02359v1",

@@ -1,0 +1,40 @@
+{
+  "paper": "PlaM: Training-Free Plateau-Guided Model Merging for Better Visual Grounding in MLLMs",
+  "authors": [
+    "Zijing Wang",
+    "Yongkang Liu",
+    "Mingyang Wang",
+    "Ercong Nie",
+    "Deyuan Chen",
+    "Zhengjie Zhao",
+    "Shi Feng",
+    "Daling Wang",
+    "Xiaocui Yang",
+    "Yifei Zhang",
+    "Hinrich Schütze"
+  ],
+  "version": "Findings of ACL 2026",
+  "source_url": "https://aclanthology.org/2026.findings-acl.1056/",
+  "source_pdf": "https://aclanthology.org/2026.findings-acl.1056.pdf",
+  "source_pdf_sha256": "eab9718f9e5a675cb3b8e33433bbf2c069a92caa2af9c13d88590a578ef789c8",
+  "copyright": "© 2026 Association for Computational Linguistics",
+  "paper_license": "CC BY 4.0",
+  "paper_license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "license_policy": "https://aclanthology.org/faq/copyright/",
+  "figures": [
+    {
+      "file": "masking-curves.png",
+      "original_figure": 2,
+      "pdf_page": 5,
+      "proceedings_page": 21023,
+      "transformation": "Cropped chart panels and legend, then rendered to PNG. No redrawing, recoloring, or data changes."
+    },
+    {
+      "file": "merge-and-attention.png",
+      "original_figure": 3,
+      "pdf_page": 7,
+      "proceedings_page": 21025,
+      "transformation": "Cropped both rows of chart panels, then rendered to PNG. No redrawing, recoloring, or data changes."
+    }
+  ]
+}

@@ -1,5 +1,30 @@
 [
   {
+    "slug": "plam",
+    "title_zh": "PlaM：用视觉遮蔽选层，免训练合并多模态模型",
+    "title_en": "PlaM: using visual masking to guide training-free model merging",
+    "summary_zh": "先用视觉 token 遮蔽找到表现平台，再合并后层注意力投影。解读五个骨干的主实验、选参成本与视觉注意力证据。",
+    "summary_en": "Use visual token masking to find a plateau, then merge late attention projections. A reading of five-backbone results, configuration costs, and evidence from visual attention.",
+    "tags_zh": [
+      "人工智能",
+      "多模态模型",
+      "论文阅读"
+    ],
+    "tags_en": [
+      "Artificial Intelligence",
+      "Multimodal models",
+      "Paper reading"
+    ],
+    "kind": "reading",
+    "date": "2026-12-06",
+    "paper": {
+      "title": "PlaM: Training-Free Plateau-Guided Model Merging for Better Visual Grounding in MLLMs",
+      "url": "https://arxiv.org/abs/2601.07645v1",
+      "venue": "Findings of ACL 2026"
+    },
+    "cover": "assets/img/blog/plam/masking-curves.png"
+  },
+  {
     "slug": "ocula",
     "title_zh": "Ocula：先决定看哪里，再用稀疏采样理解视频",
     "title_en": "Ocula: learning where to look before sparse video encoding",
