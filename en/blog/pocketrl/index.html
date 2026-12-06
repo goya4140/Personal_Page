@@ -1,0 +1,451 @@
+<!doctype html><html lang="en" data-locale="en"><head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PocketRL: fitting 7B reinforcement-learning post-training on one RTX 5090 | Linhao Wang</title>
+  <meta name="description" content="Activation-fitted gradient compression, low-bit rounding remainders, and shared weights, with the conditions behind math results, 84% persistent-state savings, and a $4.71 run.">
+  <meta name="theme-color" content="#f7fbff">
+  <meta property="og:title" content="PocketRL: fitting 7B reinforcement-learning post-training on one RTX 5090">
+  <meta property="og:description" content="Activation-fitted gradient compression, low-bit rounding remainders, and shared weights, with the conditions behind math results, 84% persistent-state savings, and a $4.71 run.">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="../../../assets/img/favicon.svg" type="image/svg+xml">
+  <script src="../../../assets/js/preferences.js"></script>
+  <link rel="stylesheet" href="../../../assets/css/theme-luka.css">
+  <link rel="stylesheet" href="../../../assets/css/personal.css">
+<link rel="stylesheet" href="../../../assets/css/blog.css"><link rel="stylesheet" href="../../../assets/vendor/katex/katex.min.css"><link rel="alternate" hreflang="zh-CN" href="../../../blog/pocketrl/"><link rel="canonical" href="https://goya4140.github.io/en/blog/pocketrl/"></head><body class="theme-luka blog-page article-page" data-page="article" data-title-zh="PocketRL：为什么一张 RTX 5090 能做 7B 强化学习后训练" data-title-en="PocketRL: fitting 7B reinforcement-learning post-training on one RTX 5090" data-language-url="../../../blog/pocketrl/"><div class="reading-progress" aria-hidden="true"></div><a class="skip-link" href="#article-content">Skip to content</a><nav class="top-nav" aria-label="Main navigation"><div class="nav-container"><a class="wordmark" href="../../">LW<span class="wordmark-dot">.</span><span class="nav-caption"><span class="lang-zh">个人主页</span><span class="lang-en" lang="en">PERSONAL HOMEPAGE</span></span></a><div class="nav-right"><nav class="page-nav" aria-label="Pages"><a href="../../" class="page-link"><span class="lang-zh">主页</span><span class="lang-en" lang="en">Home</span></a><a href="../" class="page-link" aria-current="page">Blog</a></nav><a class="nav-contact" href="mailto:wanglinhao4140@gmail.com"><span class="lang-zh">联系我</span><span class="lang-en" lang="en">Get in touch</span> <span aria-hidden="true">↗</span></a><button id="languageToggle" class="language-toggle" aria-label="Switch to English">EN</button><button id="themeToggle" class="theme-toggle" aria-label="切换深色模式" aria-pressed="false"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button></div></div></nav><main class="article-main"><a class="article-back" href="../">← All writing</a><header class="article-header"><div class="post-meta"><span class="post-kind">Paper reading</span><span>13 min read</span><span>English translation</span><time datetime="2026-12-06">2026-12-06</time></div><div class="article-heading-layout has-art"><div><h1>PocketRL: fitting 7B reinforcement-learning post-training on one RTX 5090</h1><p class="article-summary">Activation-fitted gradient compression, low-bit rounding remainders, and shared weights, with the conditions behind math results, 84% persistent-state savings, and a $4.71 run.</p><div class="post-topics"><span>Artificial Intelligence</span><span>Efficient RL training</span><span>Paper reading</span></div></div><a class="article-heading-art" href="../../../assets/img/blog/pocketrl/overview.png" target="_blank" rel="noopener"><img class="article-heading-image" src="../../../assets/img/blog/pocketrl/overview.png" alt="PocketRL: fitting 7B reinforcement-learning post-training on one RTX 5090" width="3072" height="1536" loading="lazy" decoding="async"><span>View full size ↗</span></a></div><div class="article-paper"><span>Paper</span><a href="https://arxiv.org/abs/2611.37942v1" target="_blank" rel="noopener noreferrer">PocketRL: Training a 7B Language Model with Reinforcement Learning on One RTX 5090 ↗</a><small>arXiv v1 · 2026-11-27</small></div></header><div class="article-layout"><div class="article-column"><details class="mobile-toc"><summary>On this page</summary><ol><li><a href="#section-1">1. Topic: why does reinforcement learning consume memory and time?</a></li><li><a href="#section-2">2. Related work: compressing parameters versus compressing gradients</a></li><li><a href="#section-3">3. Questions: can compressed training still learn well?</a></li><li><a href="#section-4">4. Method: from generated rewards to compressed updates</a></li><li><a href="#section-10">5. Experiments: complete training before mechanism analysis</a></li><li><a href="#section-16">6. Our reflections</a></li></ol></details><article class="article-prose" id="article-content" data-article-id="pocketrl" lang="en"><p>A 7B model's BF16 weights occupy roughly a dozen GiB. Why can reinforcement-learning training require several large-memory GPUs? Training also retains gradients, optimizer states, intermediate activations, and generation caches. Separate generation and training weight copies add further overhead.</p>
+<p>This post reads Stephen Chung and Wenyu Du's <strong>PocketRL: Training a 7B Language Model with Reinforcement Learning on One RTX 5090</strong>, based on <a href="https://arxiv.org/abs/2611.37942v1" target="_blank" rel="noopener noreferrer">arXiv v1, November 27, 2026</a>. Activation-guided gradient compression, low-bit rounding remainders, and shared weights make reinforcement-learning post-training of existing mathematical models fit consumer GPUs. <strong>The 7.3 hours and $4.71 describe one configured post-training run, excluding pretraining from scratch, separate evaluation, and research-development costs.</strong></p>
+<h2 id="section-1">1. Topic: why does reinforcement learning consume memory and time?</h2>
+<p>Reinforcement learning with verifiable rewards, or RLVR, generates answers, checks them programmatically, and updates the model from rewards. An update typically includes multiple answer generations, grading, learning-signal calculation, backpropagation, and parameter updates.</p>
+<p>Unlike supervised fine-tuning that reads prepared answers, online RLVR repeatedly generates long responses. One update may require dozens or hundreds of answers first. Long sequences also enlarge KV caches, activations, and backward computation.</p>
+<p>Memory has persistent components, such as weights and Adam moments, and workload-dependent components, such as activations, temporary tensors, and generation caches. Reducing persistent state can enable single-GPU training without guaranteeing that every context length or batch size fits.</p>
+<p>The question is <strong>whether effective weight updates can be preserved while compressing training state and avoiding duplicate models, making RLVR experiments accessible to small teams</strong>. This reduces post-training barriers without paying again for the foundation model's original pretraining.</p>
+<h2 id="section-2">2. Related work: compressing parameters versus compressing gradients</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Work</th>
+<th>Core choice</th>
+<th>Question for PocketRL</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://arxiv.org/abs/2106.09685" target="_blank" rel="noopener noreferrer">LoRA</a></td>
+<td>Freeze original weights and train low-rank adapters</td>
+<td>Can original weights be updated with compact training state?</td>
+</tr>
+<tr>
+<td><a href="https://arxiv.org/abs/2403.03507" target="_blank" rel="noopener noreferrer">GaLore</a></td>
+<td>Project gradients to reduce optimizer state</td>
+<td>Can projection directions be found without materializing a large gradient and performing expensive decomposition?</td>
+</tr>
+<tr>
+<td><a href="https://arxiv.org/abs/2610.06647" target="_blank" rel="noopener noreferrer">LoGRA</a></td>
+<td>Random gradient sketches, RowAdam, and predicted-KL step control for RLVR</td>
+<td>How much gradient do random directions discard, and can directions be selected more purposefully?</td>
+</tr>
+</tbody>
+</table></div><p>PocketRL's <strong>ActGRA</strong> chooses directions from input activations. It computes compact updates and maps them back to original weights, rather than maintaining a fixed-form LoRA parameter increment. Periodically changing subspaces mean cumulative changes need not remain within one low-rank subspace. Each update is still a low-rank approximation, not an exact equivalent of full Adam.</p>
+<p>Low-precision training addresses another issue. BF16 reduces weight storage, but small updates can vanish under rounding. Conventional mixed precision retains FP32 master weights; this method stores smaller rounding remainders instead.</p>
+<h2 id="section-3">3. Questions: can compressed training still learn well?</h2>
+<p>We organize the paper around three questions.</p>
+<ol>
+<li><strong>How can a compact gradient subspace retain useful learning signal?</strong> Avoid both large storage and first constructing the full gradient.</li>
+<li><strong>How can BF16 weights accumulate small updates?</strong> Saving memory is insufficient if updates disappear.</li>
+<li><strong>Does the complete system fit, cost less, and preserve useful performance?</strong> Establish task outcomes and matched-workload comparisons before attributing gains through ablations.</li>
+</ol>
+<p>These are our reading synthesis, not questions quoted from the authors.</p>
+<h2 id="section-4">4. Method: from generated rewards to compressed updates</h2>
+<figure class="blog-figure"><a class="article-figure" href="../../../assets/img/blog/pocketrl/overview.png" target="_blank" rel="noopener noreferrer" title="View full-size figure"><img src="../../../assets/img/blog/pocketrl/overview.png" alt="ActGRA and shared-weight PocketRL training" loading="lazy" decoding="async"></a><figcaption>Figure 1. Original Figure 3, PDF page 3. Left: fit a projection basis from activations, optimize in compact coordinates, and update original weights. Right: generation and training share BF16 weights with small rounding remainders. Original vector figure rendered as PNG without redrawing.</figcaption></figure>
+<h3 id="section-5">Step 1: generate with an existing model and obtain programmatic rewards</h3>
+<p>Main experiments use Dr. GRPO. A rollout samples <strong>16 problems and eight answers per problem</strong>, producing 128 candidates capped at 3,000 response tokens. A program extracts and checks final answers; group-relative rewards supply the policy-gradient signal.</p>
+<p>This needs neither human ratings for every answer nor an LLM judge in place of mathematical checking. However, a correct final answer does not verify every reasoning step, and the reward program may have edge cases.</p>
+<h3 id="section-6">Step 2: fit low-rank directions from activations without storing full gradients</h3>
+<p>For a matrix <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>W</mi><mo>∈</mo><msup><mi mathvariant="double-struck">R</mi><mrow><mi>d</mi><mo>×</mo><mi>k</mi></mrow></msup></mrow><annotation encoding="application/x-tex">W\in\mathbb R^{d\times k}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7224em;vertical-align:-0.0391em;"></span><span class="mord mathnormal" style="margin-right:0.1389em;">W</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8491em;"></span><span class="mord"><span class="mord mathbb">R</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8491em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">d</span><span class="mbin mtight">×</span><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span></span></span></span></span></span></span></span></span>, its gradient is a sum of outer products of output gradients and input activations:</p>
+<div class="math-display"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mi>G</mi><mo>=</mo><munder><mo>∑</mo><mi>t</mi></munder><msub><mi>g</mi><mi>t</mi></msub><msubsup><mi>x</mi><mi>t</mi><mi mathvariant="normal">⊤</mi></msubsup><mo separator="true">,</mo><mspace width="2em"/><mi>S</mi><mo>=</mo><mi>G</mi><mi>Q</mi><mo>=</mo><munder><mo>∑</mo><mi>t</mi></munder><msub><mi>g</mi><mi>t</mi></msub><mo stretchy="false">(</mo><msup><mi>Q</mi><mi mathvariant="normal">⊤</mi></msup><msub><mi>x</mi><mi>t</mi></msub><msup><mo stretchy="false">)</mo><mi mathvariant="normal">⊤</mi></msup><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">G=\sum_t g_tx_t^\top,\qquad
+S=GQ=\sum_t g_t(Q^\top x_t)^\top.</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal">G</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.3em;vertical-align:-1.25em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.05em;"><span style="top:-1.9em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.25em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">g</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.8991em;"><span style="top:-2.453em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">⊤</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.247em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal" style="margin-right:0.0576em;">S</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8778em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">GQ</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.3em;vertical-align:-1.25em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.05em;"><span style="top:-1.9em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.25em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">g</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">Q</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8991em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">⊤</span></span></span></span></span></span></span></span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose"><span class="mclose">)</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8991em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">⊤</span></span></span></span></span></span></span></span><span class="mord">.</span></span></span></span></span></div>
+<p>With r projection directions, S has shape d × r. The second expression permits direct accumulation from projected activations without storing d × k gradient G first. The default is <strong>r = 128</strong>, targeting attention and MLP weight matrices.</p>
+<p>ActGRA collects sampled-sequence activations from the current batch, mixes them with a random Gaussian matrix, and QR-factorizes the transpose to obtain orthonormal Q. Direction selection follows observed input features rather than arbitrary directions in the whole input space.</p>
+<p>For a uniformly random r-dimensional subspace and a fixed gradient, the expected retained squared-gradient norm is r / k. The activation-fitted bound depends on activation-spectrum concentration and upstream gradients. <strong>It does not guarantee high retention on every task.</strong> The theorem using all batch activations also differs from practical sampling and numerical perturbation.</p>
+<h3 id="section-7">Step 3: optimize in compact coordinates, then lift the update</h3>
+<p>First moments occupy d × r entries; the RowAdam-style second moment uses one scalar per row. The compact update U is lifted through <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>U</mi><msup><mi>Q</mi><mi mathvariant="normal">⊤</mi></msup></mrow><annotation encoding="application/x-tex">UQ^\top</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1.0435em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.109em;">U</span><span class="mord"><span class="mord mathnormal">Q</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8491em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">⊤</span></span></span></span></span></span></span></span></span></span></span> to change original weights, with dimension-dependent scaling.</p>
+<p>The basis is refitted every <strong>eight updates</strong>. Old momentum coordinates must first be interpreted in the old basis and projected into the new one. Row-scalar second moments need no corresponding coordinate transformation. Changing orthonormal coordinates within the same subspace leaves this update invariant in theory; moving to a different subspace can still discard momentum components.</p>
+<p>Our static inspection of the <a href="https://github.com/dualverse-ai/pocketrl/blob/ab1aa2da0af22f4ac75e579440e7b3b205a6e38d/pocketrl/actgra.py" target="_blank" rel="noopener noreferrer">official ActGRA implementation</a> confirms hooks for projected activations and compact gradients, plus chunked lifting to bound temporary allocations. The current implementation freezes input embeddings and the output head, updating decoder linear weights and selected smaller parameters. It should not be described as training every individual model parameter.</p>
+<h3 id="section-8">Step 4: retain BF16 weights plus four bits of rounding error</h3>
+<p>If an update is smaller than the BF16 representable spacing, rounding may return the old value. PocketRL saves the unapplied difference and combines it with the next update before rounding again:</p>
+<div class="math-display"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>u</mi><mi>t</mi></msub><mo>=</mo><msub><mi>w</mi><mi>t</mi></msub><mo>+</mo><msub><mi>e</mi><mi>t</mi></msub><mo>+</mo><mi mathvariant="normal">Δ</mi><msub><mi>w</mi><mi>t</mi></msub><mo separator="true">,</mo><mspace width="2em"/><msub><mi>w</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mrow><mi mathvariant="normal">round</mi><mo>⁡</mo></mrow><mrow><mi mathvariant="normal">B</mi><mi mathvariant="normal">F</mi><mn>16</mn></mrow></msub><mo stretchy="false">(</mo><msub><mi>u</mi><mi>t</mi></msub><mo stretchy="false">)</mo><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">u_t=w_t+e_t+\Delta w_t,\qquad
+w_{t+1}=\operatorname{round}_{\mathrm{BF16}}(u_t).</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">u</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0269em;">w</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0269em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">e</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8917em;vertical-align:-0.2083em;"></span><span class="mord">Δ</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0269em;">w</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0269em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0269em;">w</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0269em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mop"><span class="mop"><span class="mord mathrm">round</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight"><span class="mord mathrm mtight">BF16</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">u</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mord">.</span></span></span></span></span></div>
+<p>Here e is the quantized rounding remainder. The paper expresses it relative to local BF16 spacing and stochastically rounds it into a four-bit count. This remains approximate rather than full FP32 precision. <strong>Sixteen-bit weights plus four-bit remainders total 2.5 bytes per corresponding weight</strong>; the model weights themselves are not four-bit.</p>
+<p>Generation uses the same BF16 weights, avoiding an independent inference copy. Formal 1.5B main runs use <strong>eight-bit</strong> remainders, while 7B and 27B use four bits. Separate precision ablations test whether four bits suffice; not every main run uses four bits.</p>
+<h3 id="section-9">Step 5: turn reduced state into a feasible single-GPU run</h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Persistent 7B component</th>
+<th style="text-align:right">Standard, GiB</th>
+<th style="text-align:right">PocketRL, GiB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Independent inference weights</td>
+<td style="text-align:right">14.19</td>
+<td style="text-align:right">Shared with training</td>
+</tr>
+<tr>
+<td>BF16 training weights</td>
+<td style="text-align:right">14.19</td>
+<td style="text-align:right">14.19</td>
+</tr>
+<tr>
+<td>FP32 master weights</td>
+<td style="text-align:right">28.37</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td>Rounding remainder</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">3.04</td>
+</tr>
+<tr>
+<td>Optimizer state</td>
+<td style="text-align:right">56.74</td>
+<td style="text-align:right">0.61</td>
+</tr>
+<tr>
+<td>Rounded source total</td>
+<td style="text-align:right">113</td>
+<td style="text-align:right">18</td>
+</tr>
+</tbody>
+</table></div><p><em>Source: Table 1, PDF page 6.</em></p>
+<p><strong>The 84% reduction concerns this persistent storage budget, not arbitrary peak training memory.</strong> The formal 7B run peaks at 22.5 GiB, leaving additional requirements for activations, generation caches, and temporary updates. Fitting a 32-GB RTX 5090 remains conditional on response length, context, and implementation settings.</p>
+<h2 id="section-10">5. Experiments: complete training before mechanism analysis</h2>
+<h3 id="section-11">Main evaluation: does post-training preserve mathematical performance?</h3>
+<p>Training uses <strong>8,552 MATH level 3–5 problems</strong>, excluding held-out problems. The 1.5B, 7B, and 27B schedules use <strong>700, 500, and 100 updates</strong>, with three training seeds per method. Dense, LoGRA, and ActGRA all run inside PocketRL. Dense uses standard Adam; LoGRA uses its RowAdam and predicted-KL controller, making these comparisons of complete training configurations.</p>
+<p>Evaluation has <strong>1,547 questions</strong>. Official preparation code lists 500 MATH-500, 30 AIME 2024, 30 AIME 2025, 40 AMC 2023, 272 Minerva Math, and 675 OlympiadBench questions. Programmatic grading uses temperature one, top-p one, a 3,000-token response limit, and 4,096-token context.</p>
+<p><strong>Avg@8 averages correctness over eight independently sampled answers per question. It is not pass@8 or best-of-eight selection.</strong> The six-set mean weights datasets equally rather than pooling all questions. Parentheses below are standard errors across three training seeds, not response standard deviations or 95% confidence intervals.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Model / method</th>
+<th style="text-align:right">MATH-500</th>
+<th style="text-align:right">AIME24</th>
+<th style="text-align:right">AIME25</th>
+<th style="text-align:right">AMC23</th>
+<th style="text-align:right">Minerva</th>
+<th style="text-align:right">Olympiad</th>
+<th style="text-align:right">Six-set mean</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.5B Base</td>
+<td style="text-align:right">21.9</td>
+<td style="text-align:right">2.5</td>
+<td style="text-align:right">1.7</td>
+<td style="text-align:right">16.3</td>
+<td style="text-align:right">5.4</td>
+<td style="text-align:right">12.6</td>
+<td style="text-align:right">10.0</td>
+</tr>
+<tr>
+<td>1.5B Dense</td>
+<td style="text-align:right">64.5 (0.3)</td>
+<td style="text-align:right">13.2 (0.9)</td>
+<td style="text-align:right">5.7 (0.6)</td>
+<td style="text-align:right">44.5 (0.4)</td>
+<td style="text-align:right">24.8 (0.3)</td>
+<td style="text-align:right">29.3 (0.2)</td>
+<td style="text-align:right">30.3 (0.2)</td>
+</tr>
+<tr>
+<td>1.5B LoGRA</td>
+<td style="text-align:right">69.2 (0.4)</td>
+<td style="text-align:right">12.1 (2.1)</td>
+<td style="text-align:right">7.6 (0.5)</td>
+<td style="text-align:right">45.2 (0.6)</td>
+<td style="text-align:right">27.7 (0.5)</td>
+<td style="text-align:right">32.8 (0.2)</td>
+<td style="text-align:right">32.5 (0.2)</td>
+</tr>
+<tr>
+<td>1.5B ActGRA</td>
+<td style="text-align:right">70.0 (0.5)</td>
+<td style="text-align:right">10.8 (0.7)</td>
+<td style="text-align:right">8.5 (0.8)</td>
+<td style="text-align:right">47.5 (0.7)</td>
+<td style="text-align:right">27.1 (0.3)</td>
+<td style="text-align:right">33.8 (0.4)</td>
+<td style="text-align:right">32.9 (0.2)</td>
+</tr>
+<tr>
+<td>7B Base</td>
+<td style="text-align:right">30.2</td>
+<td style="text-align:right">10.8</td>
+<td style="text-align:right">2.5</td>
+<td style="text-align:right">20.0</td>
+<td style="text-align:right">7.2</td>
+<td style="text-align:right">9.5</td>
+<td style="text-align:right">13.4</td>
+</tr>
+<tr>
+<td>7B Dense</td>
+<td style="text-align:right">76.1 (0.4)</td>
+<td style="text-align:right">22.2 (1.6)</td>
+<td style="text-align:right">9.3 (0.9)</td>
+<td style="text-align:right">60.6 (1.6)</td>
+<td style="text-align:right">33.7 (0.6)</td>
+<td style="text-align:right">38.7 (0.2)</td>
+<td style="text-align:right">40.1 (0.7)</td>
+</tr>
+<tr>
+<td>7B LoGRA</td>
+<td style="text-align:right">77.6 (0.4)</td>
+<td style="text-align:right">24.4 (1.0)</td>
+<td style="text-align:right">11.7 (0.4)</td>
+<td style="text-align:right">61.7 (0.7)</td>
+<td style="text-align:right">34.8 (0.8)</td>
+<td style="text-align:right">40.6 (0.6)</td>
+<td style="text-align:right">41.8 (0.3)</td>
+</tr>
+<tr>
+<td>7B ActGRA</td>
+<td style="text-align:right">79.9 (0.6)</td>
+<td style="text-align:right">23.9 (2.2)</td>
+<td style="text-align:right">12.5 (0.9)</td>
+<td style="text-align:right">63.2 (1.3)</td>
+<td style="text-align:right">36.4 (0.5)</td>
+<td style="text-align:right">42.0 (0.5)</td>
+<td style="text-align:right">43.0 (0.2)</td>
+</tr>
+<tr>
+<td>27B Base</td>
+<td style="text-align:right">80.8</td>
+<td style="text-align:right">25.8</td>
+<td style="text-align:right">25.4</td>
+<td style="text-align:right">66.6</td>
+<td style="text-align:right">41.2</td>
+<td style="text-align:right">47.4</td>
+<td style="text-align:right">47.9</td>
+</tr>
+<tr>
+<td>27B ActGRA</td>
+<td style="text-align:right">94.3 (0.4)</td>
+<td style="text-align:right">51.1 (1.9)</td>
+<td style="text-align:right">44.3 (0.4)</td>
+<td style="text-align:right">86.4 (1.9)</td>
+<td style="text-align:right">49.8 (0.7)</td>
+<td style="text-align:right">62.5 (0.4)</td>
+<td style="text-align:right">64.7 (0.3)</td>
+</tr>
+</tbody>
+</table></div><p><em>Source: Table 3, PDF page 9. Smaller backbones are Qwen2.5-Math; the 27B backbone is Qwen3.8.</em></p>
+<p>ActGRA's six-set means exceed Dense and LoGRA at 1.5B and 7B, but individual results vary. Its 1.5B AIME24 score is below Dense, and 7B AIME24 is slightly below LoGRA. Reduced overfitting to reward noise is the authors' hypothesis, not an independently established causal mechanism.</p>
+<p>The 27B mean improves <strong>47.9 → 64.7</strong>, demonstrating feasibility at a larger size. No corresponding 27B Dense or LoGRA quality control establishes the methods' relative ranking there.</p>
+<figure class="blog-figure"><a class="article-figure" href="../../../assets/img/blog/pocketrl/curves.png" target="_blank" rel="noopener noreferrer" title="View full-size figure"><img src="../../../assets/img/blog/pocketrl/curves.png" alt="Learning curves for the three training configurations" loading="lazy" decoding="async"></a><figcaption>Figure 2. Original Figure 4, PDF page 8. Left: MATH-500; right: six-set mean. Top: 1.5B; bottom: 7B. Lines average three seeds and shading shows one standard error. Original vector figure rendered as PNG without redrawing.</figcaption></figure>
+<h3 id="section-12">Complete-run costs: what does $4.71 describe?</h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Formal main run</th>
+<th style="text-align:right">Updates</th>
+<th>GPU configuration</th>
+<th style="text-align:right">Peak GiB/GPU</th>
+<th style="text-align:right">Hours</th>
+<th style="text-align:right">Estimated USD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.5B Dense</td>
+<td style="text-align:right">700</td>
+<td>1 × RTX 5090</td>
+<td style="text-align:right">25.6</td>
+<td style="text-align:right">10.1</td>
+<td style="text-align:right">6.53</td>
+</tr>
+<tr>
+<td>1.5B LoGRA</td>
+<td style="text-align:right">700</td>
+<td>1 × RTX 5090</td>
+<td style="text-align:right">27.4</td>
+<td style="text-align:right">8.8</td>
+<td style="text-align:right">5.66</td>
+</tr>
+<tr>
+<td>1.5B ActGRA</td>
+<td style="text-align:right">700</td>
+<td>1 × RTX 5090</td>
+<td style="text-align:right">15.8</td>
+<td style="text-align:right">8.2</td>
+<td style="text-align:right">5.31</td>
+</tr>
+<tr>
+<td>7B Dense</td>
+<td style="text-align:right">500</td>
+<td>2 × H100</td>
+<td style="text-align:right">74.5</td>
+<td style="text-align:right">7.8</td>
+<td style="text-align:right">46.42</td>
+</tr>
+<tr>
+<td>7B LoGRA</td>
+<td style="text-align:right">500</td>
+<td>1 × RTX 5090</td>
+<td style="text-align:right">31.3</td>
+<td style="text-align:right">12.3</td>
+<td style="text-align:right">7.93</td>
+</tr>
+<tr>
+<td>7B ActGRA</td>
+<td style="text-align:right">500</td>
+<td>1 × RTX 5090</td>
+<td style="text-align:right">22.5</td>
+<td style="text-align:right">7.3</td>
+<td style="text-align:right">4.71</td>
+</tr>
+<tr>
+<td>27B ActGRA</td>
+<td style="text-align:right">100</td>
+<td>4 × RTX 5090</td>
+<td style="text-align:right">31.1</td>
+<td style="text-align:right">9.1</td>
+<td style="text-align:right">23.53</td>
+</tr>
+</tbody>
+</table></div><p><em>Source: Table 3. Costs describe an individual run, not all three seeds and ablations combined.</em></p>
+<p>Prices were collected on <strong>November 25, 2026</strong>, with a mean RTX 5090 rate of <strong>$0.645 per GPU-hour</strong>. Multiplying roughly 7.3 hours by that rate approaches $4.71, allowing for rounding. Costs exclude separate evaluation, idle time, and storage, as well as pretraining and development. This is not a guaranteed current offer on arbitrary rental platforms.</p>
+<p>The 1.5B run lasts 8.2 hours versus 7.3 for 7B, but it performs 700 rather than 500 updates. This does not mean larger-model updates are faster. The fixed-workload PocketRL/5090 benchmark takes <strong>1.8 versus 2.2 hours</strong> for 100 updates at 1.5B and 7B.</p>
+<p>One rollout can generate up to 128 responses of 3,000 tokens: <strong>384,000 generated tokens per round</strong>, or <strong>192,000,000</strong> across 500 such rollouts. These are teaching upper bounds, not measured totals, and exclude evaluation. The code can also skip optimizer updates for rollouts without usable reward variation. Five hundred updates should not be mistaken for backpropagation on just 500 short examples.</p>
+<h3 id="section-13">System evaluation: matched work across 100 RL updates</h3>
+<p>A separate benchmark fixes 16 prompts, eight samples each, and a 3,000-token response limit. After one warm-up update, the next ten updates' average time is extrapolated to 100. It is a workload estimate rather than a number to linearly combine with the complete-run table.</p>
+<p>Below are all <strong>7B / RTX 5090</strong> configurations. Each codebase uses the smallest feasible GPU count, testing up to eight. Some use CPU offloading; PocketRL does not.</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Codebase</th>
+<th style="text-align:right">GPUs</th>
+<th>CPU offload</th>
+<th style="text-align:right">Peak GiB/GPU</th>
+<th style="text-align:right">Hours / 100 updates</th>
+<th style="text-align:right">USD / 100 updates</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PocketRL</td>
+<td style="text-align:right">1</td>
+<td>No</td>
+<td style="text-align:right">22.5</td>
+<td style="text-align:right">2.2</td>
+<td style="text-align:right">1.40</td>
+</tr>
+<tr>
+<td>Oat</td>
+<td style="text-align:right">2</td>
+<td>Yes</td>
+<td style="text-align:right">31.3</td>
+<td style="text-align:right">5.0</td>
+<td style="text-align:right">6.42</td>
+</tr>
+<tr>
+<td>verl</td>
+<td style="text-align:right">4</td>
+<td>Yes</td>
+<td style="text-align:right">31.4</td>
+<td style="text-align:right">4.8</td>
+<td style="text-align:right">12.45</td>
+</tr>
+<tr>
+<td>OpenRLHF</td>
+<td style="text-align:right">2</td>
+<td>Yes</td>
+<td style="text-align:right">31.2</td>
+<td style="text-align:right">5.9</td>
+<td style="text-align:right">7.58</td>
+</tr>
+<tr>
+<td>LoGRA</td>
+<td style="text-align:right">4</td>
+<td>No</td>
+<td style="text-align:right">31.0</td>
+<td style="text-align:right">3.0</td>
+<td style="text-align:right">7.63</td>
+</tr>
+<tr>
+<td>TRL</td>
+<td style="text-align:right">2</td>
+<td>Yes</td>
+<td style="text-align:right">31.4</td>
+<td style="text-align:right">12.1</td>
+<td style="text-align:right">15.67</td>
+</tr>
+</tbody>
+</table></div><p><em>Source: Table 2, PDF page 6. LoGRA here is an external codebase; the earlier quality experiment implements LoGRA inside PocketRL.</em></p>
+<p>The next-cheapest 7B configuration across hardware choices is also Oat: $1.40 versus $6.42 saves approximately <strong>78%</strong>. At 27B, PocketRL on four 5090s costs <strong>$23.59 per 100 updates</strong>, versus the next-cheapest LoGRA on eight H100s at <strong>$102.82</strong>, roughly <strong>77%</strong> lower. Other tested codebases run out of memory on eight 5090s. The $23.59 benchmark estimate and $23.53 formal-run cost use distinct measurement scopes; both are retained rather than silently merged.</p>
+<p>Cheaper does not mean universally faster. On H100s at 27B, PocketRL takes <strong>4.3 hours on four GPUs</strong>, while LoGRA takes <strong>3.9 hours on eight</strong>. Savings reflect GPU counts, rental rates, generation, synchronization, and optimization implementations, not one formula alone.</p>
+<h3 id="section-14">Released-model comparison: competitive rather than universally best</h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="Horizontally scrollable table"><table><thead>
+<tr>
+<th>Same-base 7B model</th>
+<th style="text-align:right">MATH-500 avg@8</th>
+<th style="text-align:right">Six-set mean</th>
+<th style="text-align:right">Estimated training USD</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PocketRL / ActGRA</td>
+<td style="text-align:right">79.9</td>
+<td style="text-align:right">43.0</td>
+<td style="text-align:right">4.71</td>
+</tr>
+<tr>
+<td>RePO-Zero</td>
+<td style="text-align:right">74.1</td>
+<td style="text-align:right">38.3</td>
+<td style="text-align:right">54</td>
+</tr>
+<tr>
+<td>Oat-Zero</td>
+<td style="text-align:right">79.4</td>
+<td style="text-align:right">45.0</td>
+<td style="text-align:right">112</td>
+</tr>
+<tr>
+<td>SimpleRL-Zoo</td>
+<td style="text-align:right">76.3</td>
+<td style="text-align:right">41.1</td>
+<td style="text-align:right">788</td>
+</tr>
+<tr>
+<td>PRIME-Zero</td>
+<td style="text-align:right">80.8</td>
+<td style="text-align:right">42.5</td>
+<td style="text-align:right">1077</td>
+</tr>
+<tr>
+<td>ExGRPO</td>
+<td style="text-align:right">82.7</td>
+<td style="text-align:right">45.2</td>
+<td style="text-align:right">944</td>
+</tr>
+<tr>
+<td>GPG-Zero</td>
+<td style="text-align:right">72.9</td>
+<td style="text-align:right">40.3</td>
+<td style="text-align:right">613</td>
+</tr>
+</tbody>
+</table></div><p><em>Source: Table 3. Released models use their respective training prompts. Cost estimates combine disclosed totals, hardware/runtime calculations, and extrapolation where required.</em></p>
+<p>$4.71 is about <strong>8.7%</strong> of the cheapest released comparator's $54: this is the reference behind “less than 9% of the cost.” It is not a matched-recipe cost reduction across all training libraries. PocketRL exceeds the released 7B models' mean of <strong>42.1%</strong>, but remains below Oat-Zero and ExGRPO overall and loses individual metrics.</p>
+<p>At 1.5B, PocketRL averages <strong>32.9%</strong> versus the two released comparators' mean of <strong>33.2%</strong>. Oat-Zero scores <strong>35.9%</strong> at $99 and ExGRPO <strong>30.4%</strong> at $689. The supported conclusion is low cost with competitive performance, not universal superiority under identical training budgets.</p>
+<h3 id="section-15">Ablations and mechanism: do directions and remainders matter separately?</h3>
+<figure class="blog-figure"><a class="article-figure" href="../../../assets/img/blog/pocketrl/ablation.png" target="_blank" rel="noopener noreferrer" title="View full-size figure"><img src="../../../assets/img/blog/pocketrl/ablation.png" alt="Gradient retention, projection-basis, and weight-format analyses" loading="lazy" decoding="async"></a><figcaption>Figure 3. Original Figure 5, PDF page 8; all panels analyze 1.5B. Left: retained squared-gradient norm. Middle: replacing the projection basis. Right: BF16, remainder widths, and FP32 master weights. Original figure rendered as PNG without redrawing.</figcaption></figure>
+<p>At <strong>1.5B and rank 128</strong>, ActGRA retains <strong>45.5%</strong> of squared-gradient norm versus <strong>7.3%</strong> for orthonormalized random directions. Measurements average three checkpoints, 42 matrices, and two batches with fitting/measurement roles swapped. This is neither the percentage of trained parameters nor an accuracy improvement; substantial gradient content is still discarded.</p>
+<p>Replacing only ActGRA's basis with a random projection, without LoGRA's KL controller, lowers step-500 MATH-500 from <strong>68.2% to 55.4%</strong>, more directly supporting fitted directions. A separate precision experiment drops from <strong>69.05% to 60.9%</strong> without the four-bit remainder; four-bit, eight-bit, and FP32-master variants perform similarly. These are separate configurations and should not be merged with the formal three-seed endpoint of 70.0%.</p>
+<p>Learning rate matters: ActGRA scores <strong>68.8%</strong> at 4e-6 versus default 1e-6, but falls to <strong>51.7%</strong> at 1e-5. LoRA also reaches <strong>68.8%</strong> at its best tested rate. It runs out of memory in the corresponding rank-128 single-GPU 7B profile and is excluded from main quality runs. This does not establish infeasibility for every LoRA rank, quantization, or target-module configuration.</p>
+<h2 id="section-16">6. Our reflections</h2>
+<h3 id="section-17">Topic: what this field is studying</h3>
+<p>PocketRL treats retained training state as a design variable. Gradients need not always exist as full matrices, and weights need not always have complete FP32 master copies. The key tests are whether compressed signals support task improvement and whether implementation converts storage savings into useful experimentation.</p>
+<p>Section 6 also discloses that an rStation autonomous research agent found the core methods and initial code. The authors then reproduced and extended experiments outside the platform, added models and seeds, revised the manuscript, and restructured the code. This illustrates agent-generated candidates followed by human verification and extension, not an independent evaluation of platform success rates or fully unattended research.</p>
+<h3 id="section-18">Limitations: what remains unresolved</h3>
+<p>First, evidence covers one model family and six mathematics datasets; reliability for code, long contexts, and multi-turn tool use is unknown. Second, the full method changes projection, optimization, and precision together; limited seeds and ablations do not explain every generalization effect. Third, rental quotes and short profiling extrapolations do not represent an entire research project's bill. Longer responses, low useful-reward rates, and hardware utilization can change costs.</p>
+<h3 id="section-19">Directions: how these issues could be tested</h3>
+<p>For the first issue, evaluate code and long-horizon tasks under matched reward budgets, tracking layer retention, failures, and general-capability regressions. For the second, fix code paths, optimizer, and precision while changing projection selection and refresh intervals individually, with more seeds and paired comparisons. For the third, record full-run generated tokens, usable-update rates, evaluation time, peak memory, and GPU-hours, then provide costs recomputable under current rates. These are our proposed experiments.</p>
+<p><em>Sources: <a href="https://arxiv.org/abs/2611.37942v1" target="_blank" rel="noopener noreferrer">paper v1</a> and source files, <a href="https://dualverse-ai.github.io/pocketrl/" target="_blank" rel="noopener noreferrer">project page</a>, and <a href="https://github.com/dualverse-ai/pocketrl/tree/ab1aa2da0af22f4ac75e579440e7b3b205a6e38d" target="_blank" rel="noopener noreferrer">official code commit</a>. Code was inspected statically; no training or benchmark reproduction was run. Our Figures 1–3 reproduce original Figures 3, 4, and 5 by Stephen Chung and Wenyu Du under <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>, rendered from original vector assets without redrawing. Tables retain source scopes; budget explanations and upper-bound calculations are our analysis.</em></p>
+</article><div class="article-note">From research and reading notes. Interpret reported findings within the original settings, separately from our analyses, proposals, and illustrative examples.</div></div><aside class="article-toc" aria-label="Table of contents"><h2>On this page</h2><ol><li><a href="#section-1">1. Topic: why does reinforcement learning consume memory and time?</a></li><li><a href="#section-2">2. Related work: compressing parameters versus compressing gradients</a></li><li><a href="#section-3">3. Questions: can compressed training still learn well?</a></li><li><a href="#section-4">4. Method: from generated rewards to compressed updates</a></li><li><a href="#section-10">5. Experiments: complete training before mechanism analysis</a></li><li><a href="#section-16">6. Our reflections</a></li></ol><a href="../">← Blog</a></aside></div><section class="related-writing"><h2>Keep reading</h2><a href="../plam/"><span>Paper reading</span><strong>PlaM: using visual masking to guide training-free model merging</strong><i aria-hidden="true">↗</i></a><a href="../ocula/"><span>Paper reading</span><strong>Ocula: learning where to look before sparse video encoding</strong><i aria-hidden="true">↗</i></a><a href="../gameasgbench/"><span>Paper reading</span><strong>GameASG-Bench: did the game-generation agent deliver complete behavior?</strong><i aria-hidden="true">↗</i></a></section></main><footer class="site-footer"><p>© 2026 Linhao Wang <span class="footer-divider">/</span> <span class="lang-zh">更新于 2026 年 11 月</span><span class="lang-en" lang="en">Updated November 2026</span><br><span class="template-credit"><a class="" href="https://github.com/wzsyyh/luka-homepage-template" target="_blank" rel="noopener noreferrer">Luka Homepage Template<span aria-hidden="true"> ↗</span></a> by Yuheng Yang</span></p></footer><script src="../../../assets/js/homepage.js"></script><script src="../../../assets/js/article.js"></script><script src="../../../assets/js/reading-comments.js" defer></script><script src="https://hypothes.is/embed.js" async></script></body></html>

@@ -1,5 +1,30 @@
 [
   {
+    "slug": "pocketrl",
+    "title_zh": "PocketRL：为什么一张 RTX 5090 能做 7B 强化学习后训练",
+    "title_en": "PocketRL: fitting 7B reinforcement-learning post-training on one RTX 5090",
+    "summary_zh": "解读激活引导的梯度压缩、低位舍入余数与共享权重，核对数学成绩、84% 常驻存储节省和 4.71 美元训练费用的条件。",
+    "summary_en": "Activation-fitted gradient compression, low-bit rounding remainders, and shared weights, with the conditions behind math results, 84% persistent-state savings, and a $4.71 run.",
+    "tags_zh": [
+      "人工智能",
+      "高效强化学习训练",
+      "论文阅读"
+    ],
+    "tags_en": [
+      "Artificial Intelligence",
+      "Efficient RL training",
+      "Paper reading"
+    ],
+    "kind": "reading",
+    "date": "2026-12-06",
+    "paper": {
+      "title": "PocketRL: Training a 7B Language Model with Reinforcement Learning on One RTX 5090",
+      "url": "https://arxiv.org/abs/2611.37942v1",
+      "venue": "arXiv v1 · 2026-11-27"
+    },
+    "cover": "assets/img/blog/pocketrl/overview.png"
+  },
+  {
     "slug": "plam",
     "title_zh": "PlaM：用视觉遮蔽选层，免训练合并多模态模型",
     "title_en": "PlaM: using visual masking to guide training-free model merging",

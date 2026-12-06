@@ -1,0 +1,46 @@
+{
+  "paper": "PocketRL: Training a 7B Language Model with Reinforcement Learning on One RTX 5090",
+  "authors": [
+    "Stephen Chung",
+    "Wenyu Du"
+  ],
+  "version": "arXiv:2611.37942v1",
+  "source_url": "https://arxiv.org/abs/2611.37942v1",
+  "source_pdf_sha256": "7be696476fb3689f7113700921692ec12cf12d09b5b923e94c1a989568abb1fb",
+  "source_archive_sha256": "379b156cb325750f645a0e0b67e7769ff3df39eaf1205214c6f0ee72d5174fdd",
+  "license": "CC BY 4.0",
+  "license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "figures": [
+    {
+      "file": "overview.png",
+      "original_figure": 3,
+      "pdf_page": 3,
+      "source_asset": "figures/fig2_method.pdf",
+      "source_asset_sha256": "e0434fe4b634cd17f49be8936a95d1ff57118df9ef08c8879abf8d512082e6ed",
+      "transformation": "Original author vector figure rendered as a 2600-pixel-wide PNG, without cropping, redrawing, relabeling, or data changes."
+    },
+    {
+      "file": "curves.png",
+      "original_figure": 4,
+      "pdf_page": 8,
+      "source_asset": "figures/fig_curves.pdf",
+      "source_asset_sha256": "7b767a3f1a4ad6d2044a60ff5e1cfb776e98656d8f2d2cdc98a5ddb766748387",
+      "transformation": "Original author vector figure rendered as a 2600-pixel-wide PNG, without cropping, redrawing, relabeling, or data changes."
+    },
+    {
+      "file": "ablation.png",
+      "original_figure": 5,
+      "pdf_page": 8,
+      "source_asset": "figures/fig_gradshare.pdf",
+      "source_asset_sha256": "3314fcffe0a78383006cb0dc7852dd758e719eff707f5c4329a3a9b4599754ba",
+      "transformation": "Original author vector figure rendered as a 2600-pixel-wide PNG, without cropping, redrawing, relabeling, or data changes."
+    }
+  ],
+  "code_commit": "ab1aa2da0af22f4ac75e579440e7b3b205a6e38d",
+  "verification_notes": [
+    "Formal main results use Table 3; system step-cost estimates use Table 2 and Appendix C.3. Appendix D profiles are projected and are not substituted for formal complete-run endpoints.",
+    "Source archive table_greedy.tex is not included in the v1 main.tex build and is not presented as a published PDF result.",
+    "Historical rental prices are those quoted 2026-11-25, not current purchase/rental offers.",
+    "Static methods scope: embeddings and lm_head frozen in the inspected ActGRA implementation."
+  ]
+}

@@ -1,5 +1,22 @@
 [
   {
+    "slug": "pocketrl",
+    "source": "https://arxiv.org/abs/2611.37942v1",
+    "source_pdf": "https://arxiv.org/pdf/2611.37942v1",
+    "source_pdf_sha256": "7be696476fb3689f7113700921692ec12cf12d09b5b923e94c1a989568abb1fb",
+    "source_archive_sha256": "379b156cb325750f645a0e0b67e7769ff3df39eaf1205214c6f0ee72d5174fdd",
+    "figure_manifest": "assets/img/blog/pocketrl/sources.json",
+    "imported_on": "2026-12-06",
+    "related_sources": [
+      "https://arxiv.org/abs/2106.09685",
+      "https://arxiv.org/abs/2403.03507",
+      "https://arxiv.org/abs/2610.06647",
+      "https://dualverse-ai.github.io/pocketrl/",
+      "https://github.com/dualverse-ai/pocketrl/tree/ab1aa2da0af22f4ac75e579440e7b3b205a6e38d"
+    ],
+    "scope": "Complete bilingual six-section reading. Original Figures 3, 4, 5. All six-set main metric values and standard errors for Base/Dense/LoGRA/ActGRA at 1.5B and 7B plus 27B scaling; all formal-run resource rows; all 7B RTX 5090 library configurations and released 7B cost/mean comparisons. Separates RL post-training from pretraining, persistent memory from measured peak, single-run rental estimates from evaluation/development/three-seed cost, avg@8 from pass@8/best-of-N and Figure 1 greedy base, benchmark macro averages from pooled accuracy, internal LoGRA optimizer comparisons from external-library profiling, formal endpoints from 10-update extrapolations and Appendix D projected profiles, theoretical full-activation assumptions from sampled implementation, and actor-initial findings from human reproduction. Main 1.5B uses 8-bit remainder; 7B/27B 4-bit. Static code inspection confirms trainable target scope and packed remainders; no model training or benchmarks rerun."
+  },
+  {
     "slug": "plam",
     "source": "https://arxiv.org/abs/2601.07645v1",
     "source_pdf": "https://arxiv.org/pdf/2601.07645v1",

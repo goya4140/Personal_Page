@@ -173,6 +173,10 @@
     "plam": {
       "source_sha256": "f548b92a4f6b383be387cc1f30446f5fa839bddca70961c84ffa32deb4c16b4c",
       "english_sha256": "dab06364e744b47e3a2a7f1862bef53d1e6e0113bbdd545b762a889cd36c23ae"
+    },
+    "pocketrl": {
+      "source_sha256": "bdf4424dbb2414878985a794c99e1f623020586258547631d7155daf9f58f688",
+      "english_sha256": "f35a0e79ea8bcca1c54d0f8d9b0574eb6fa262542bfc404c927ef5e74b94492d"
     }
   }
 }

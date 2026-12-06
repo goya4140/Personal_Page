@@ -1,0 +1,451 @@
+<!doctype html><html lang="zh-CN" data-locale="zh"><head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PocketRL：为什么一张 RTX 5090 能做 7B 强化学习后训练 | Linhao Wang</title>
+  <meta name="description" content="解读激活引导的梯度压缩、低位舍入余数与共享权重，核对数学成绩、84% 常驻存储节省和 4.71 美元训练费用的条件。">
+  <meta name="theme-color" content="#f7fbff">
+  <meta property="og:title" content="PocketRL：为什么一张 RTX 5090 能做 7B 强化学习后训练">
+  <meta property="og:description" content="解读激活引导的梯度压缩、低位舍入余数与共享权重，核对数学成绩、84% 常驻存储节省和 4.71 美元训练费用的条件。">
+  <meta property="og:type" content="website">
+  <link rel="icon" href="../../assets/img/favicon.svg" type="image/svg+xml">
+  <script src="../../assets/js/preferences.js"></script>
+  <link rel="stylesheet" href="../../assets/css/theme-luka.css">
+  <link rel="stylesheet" href="../../assets/css/personal.css">
+<link rel="stylesheet" href="../../assets/css/blog.css"><link rel="stylesheet" href="../../assets/vendor/katex/katex.min.css"><link rel="alternate" hreflang="en" href="../../en/blog/pocketrl/"><link rel="canonical" href="https://goya4140.github.io/blog/pocketrl/"></head><body class="theme-luka blog-page article-page" data-page="article" data-title-zh="PocketRL：为什么一张 RTX 5090 能做 7B 强化学习后训练" data-title-en="PocketRL: fitting 7B reinforcement-learning post-training on one RTX 5090" data-language-url="../../en/blog/pocketrl/"><div class="reading-progress" aria-hidden="true"></div><a class="skip-link" href="#article-content">跳至正文</a><nav class="top-nav" aria-label="Main navigation"><div class="nav-container"><a class="wordmark" href="../../">LW<span class="wordmark-dot">.</span><span class="nav-caption"><span class="lang-zh">个人主页</span><span class="lang-en" lang="en">PERSONAL HOMEPAGE</span></span></a><div class="nav-right"><nav class="page-nav" aria-label="Pages"><a href="../../" class="page-link"><span class="lang-zh">主页</span><span class="lang-en" lang="en">Home</span></a><a href="../" class="page-link" aria-current="page">Blog</a></nav><a class="nav-contact" href="mailto:wanglinhao4140@gmail.com"><span class="lang-zh">联系我</span><span class="lang-en" lang="en">Get in touch</span> <span aria-hidden="true">↗</span></a><button id="languageToggle" class="language-toggle" aria-label="Switch to English">EN</button><button id="themeToggle" class="theme-toggle" aria-label="切换深色模式" aria-pressed="false"><svg class="moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M20.9 13A9 9 0 0 1 11 3.1 9 9 0 1 0 20.9 13Z"/></svg><svg class="sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></button></div></div></nav><main class="article-main"><a class="article-back" href="../">← 全部文章</a><header class="article-header"><div class="post-meta"><span class="post-kind">论文阅读</span><span>约 14 分钟</span><span>中文原稿</span><time datetime="2026-12-06">2026-12-06</time></div><div class="article-heading-layout has-art"><div><h1>PocketRL：为什么一张 RTX 5090 能做 7B 强化学习后训练</h1><p class="article-summary">解读激活引导的梯度压缩、低位舍入余数与共享权重，核对数学成绩、84% 常驻存储节省和 4.71 美元训练费用的条件。</p><div class="post-topics"><span>人工智能</span><span>高效强化学习训练</span><span>论文阅读</span></div></div><a class="article-heading-art" href="../../assets/img/blog/pocketrl/overview.png" target="_blank" rel="noopener"><img class="article-heading-image" src="../../assets/img/blog/pocketrl/overview.png" alt="PocketRL：为什么一张 RTX 5090 能做 7B 强化学习后训练" width="3072" height="1536" loading="lazy" decoding="async"><span>点击查看大图 ↗</span></a></div><div class="article-paper"><span>阅读论文</span><a href="https://arxiv.org/abs/2611.37942v1" target="_blank" rel="noopener noreferrer">PocketRL: Training a 7B Language Model with Reinforcement Learning on One RTX 5090 ↗</a><small>arXiv v1 · 2026-11-27</small></div></header><div class="article-layout"><div class="article-column"><details class="mobile-toc"><summary>本文目录</summary><ol><li><a href="#section-1">一、课题解读：强化学习训练为什么又占显存又耗时间</a></li><li><a href="#section-2">二、相关文献解读：压缩参数与压缩梯度有什么区别</a></li><li><a href="#section-3">三、研究问题解读：压缩后还能不能学得好</a></li><li><a href="#section-4">四、方法解读：从生成奖励到压缩更新</a></li><li><a href="#section-10">五、实验设计与结果：先验证完整训练，再分析原因</a></li><li><a href="#section-16">六、我们自己的思考</a></li></ol></details><article class="article-prose" id="article-content" data-article-id="pocketrl" lang="zh-CN"><p>一个 7B 模型的 BF16 权重大约十几 GiB，为什么强化学习训练往往需要多张大显存 GPU？因为训练除了保存权重，还要保存梯度、优化器状态、中间激活，以及生成答案时的缓存。若训练与生成各留一份权重，开销还会继续增加。</p>
+<p>本文解读 Stephen Chung、Wenyu Du 的 <strong>PocketRL: Training a 7B Language Model with Reinforcement Learning on One RTX 5090</strong>，依据 <a href="https://arxiv.org/abs/2611.37942v1" target="_blank" rel="noopener noreferrer">arXiv v1，2026-11-27</a>。它用激活引导的梯度压缩、低位舍入余数和权重共享，把已有数学模型的强化学习后训练放进消费级显卡。<strong>7.3 小时、4.71 美元指一轮特定配置的后训练，不包含从零预训练、全部评测或研究开发成本。</strong></p>
+<h2 id="section-1">一、课题解读：强化学习训练为什么又占显存又耗时间</h2>
+<p>可验证奖励强化学习（RLVR）让模型针对一道题生成答案，再用程序判断是否正确，据此更新模型。一次更新通常包含“生成多份答案 → 判分 → 根据奖励计算学习信号 → 反向传播与参数更新”。</p>
+<p>它与常见监督微调有一个重要区别：监督训练可以直接读取准备好的答案，而在线 RLVR 需要反复让模型生成长回答。即使最终只更新一次，也可能先生成几十或上百份答案。长序列还增加 KV cache、激活和反向计算开销。</p>
+<p>显存主要有两类负担。第一类是长期保存的权重与优化器状态，例如 Adam 的一阶、二阶矩；第二类随批量和序列长度变化，例如激活、临时张量和生成缓存。降低长期状态可以让模型装进单卡，但不能据此保证任何上下文长度和 batch 都能运行。</p>
+<p>这篇研究关注的是：<strong>能否保留有效的参数更新，同时压缩训练状态、避免重复保存模型，让小团队也能进行 RLVR 实验？</strong> 它降低实验门槛，没有重新承担基础模型预训练的全部工作。</p>
+<h2 id="section-2">二、相关文献解读：压缩参数与压缩梯度有什么区别</h2>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
+<tr>
+<th>工作</th>
+<th>核心选择</th>
+<th>留给本文的问题</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><a href="https://arxiv.org/abs/2106.09685" target="_blank" rel="noopener noreferrer">LoRA</a></td>
+<td>冻结原权重，训练低秩适配器</td>
+<td>能否直接更新原权重，同时只保存较小的训练状态？</td>
+</tr>
+<tr>
+<td><a href="https://arxiv.org/abs/2403.03507" target="_blank" rel="noopener noreferrer">GaLore</a></td>
+<td>用梯度的低秩投影减少优化器状态</td>
+<td>如何避免为了找投影方向先构造大梯度和做昂贵分解？</td>
+</tr>
+<tr>
+<td><a href="https://arxiv.org/abs/2610.06647" target="_blank" rel="noopener noreferrer">LoGRA</a></td>
+<td>在 RLVR 中使用随机梯度投影、RowAdam 和预测 KL 步长控制</td>
+<td>随机方向会丢掉多少有用梯度，能否更有针对性地选方向？</td>
+</tr>
+</tbody>
+</table></div><p>PocketRL 的 <strong>ActGRA</strong> 从输入激活寻找投影方向。它不训练一个固定形式的 LoRA 参数增量，而是每次在压缩空间算更新，再映射回原权重；投影子空间会周期性改变，因此累计变化不必始终受限于同一个低秩子空间。但单次更新仍是低秩近似，不能称为与完整 Adam 完全等价。</p>
+<p>另一个方向是低精度训练。BF16 能减少权重存储，但很小的更新可能在舍入后消失；传统方案用 FP32 主权重保留精度。本文选择保存更小的“舍入余数”，而非一直保留一份完整 FP32 权重。</p>
+<h2 id="section-3">三、研究问题解读：压缩后还能不能学得好</h2>
+<p>我们将论文目标归纳为三个问题。</p>
+<ol>
+<li><strong>怎样选一个小的梯度子空间，保留更多学习信号？</strong> 既要节省存储，也要避免先形成完整梯度。</li>
+<li><strong>怎样让 BF16 权重积累小更新？</strong> 如果每次都舍入回原值，显存省下来了，训练却可能失效。</li>
+<li><strong>完整系统是否同时做到能装下、成本低、效果可接受？</strong> 需要训练后的任务成绩和同工作量的系统比较，再用消融解释各设计的贡献。</li>
+</ol>
+<p>这些问题是我们的阅读组织，并非作者逐字列出的研究问题。</p>
+<h2 id="section-4">四、方法解读：从生成奖励到压缩更新</h2>
+<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/pocketrl/overview.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/pocketrl/overview.png" alt="PocketRL 的 ActGRA 与共享权重训练流程" loading="lazy" decoding="async"></a><figcaption>图 1 · 原论文 Figure 3，PDF 第 3 页。左侧从激活拟合投影基，在压缩空间执行优化，再更新原权重；右侧生成和训练共享 BF16 权重，并保存少量舍入余数。原始矢量图转为 PNG，未改绘。</figcaption></figure>
+<h3 id="section-5">第一步：用现有模型生成答案，程序提供奖励</h3>
+<p>主实验使用 Dr. GRPO。每个 rollout 取 <strong>16 道题，每题生成 8 个回答</strong>，得到 128 份候选，最长回答 3,000 tokens。程序抽取并核验最终答案，形成组内相对奖励，再用于策略梯度更新。</p>
+<p>这里不需要人工给每份答案评分，也没有用模型裁判代替数学答案检查。但“最终答案对”没有直接验证每一步推导是否正确，奖励程序本身也可能有边界情况。</p>
+<h3 id="section-6">第二步：从激活拟合低秩方向，而不先保存完整梯度</h3>
+<p>对权重矩阵 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>W</mi><mo>∈</mo><msup><mi mathvariant="double-struck">R</mi><mrow><mi>d</mi><mo>×</mo><mi>k</mi></mrow></msup></mrow><annotation encoding="application/x-tex">W\in\mathbb R^{d\times k}</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.7224em;vertical-align:-0.0391em;"></span><span class="mord mathnormal" style="margin-right:0.1389em;">W</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">∈</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8491em;"></span><span class="mord"><span class="mord mathbb">R</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8491em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">d</span><span class="mbin mtight">×</span><span class="mord mathnormal mtight" style="margin-right:0.0315em;">k</span></span></span></span></span></span></span></span></span></span></span></span>，梯度可以写成各 token 的输出梯度与输入激活的外积之和：</p>
+<div class="math-display"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><mi>G</mi><mo>=</mo><munder><mo>∑</mo><mi>t</mi></munder><msub><mi>g</mi><mi>t</mi></msub><msubsup><mi>x</mi><mi>t</mi><mi mathvariant="normal">⊤</mi></msubsup><mo separator="true">,</mo><mspace width="2em"/><mi>S</mi><mo>=</mo><mi>G</mi><mi>Q</mi><mo>=</mo><munder><mo>∑</mo><mi>t</mi></munder><msub><mi>g</mi><mi>t</mi></msub><mo stretchy="false">(</mo><msup><mi>Q</mi><mi mathvariant="normal">⊤</mi></msup><msub><mi>x</mi><mi>t</mi></msub><msup><mo stretchy="false">)</mo><mi mathvariant="normal">⊤</mi></msup><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">G=\sum_t g_tx_t^\top,\qquad
+S=GQ=\sum_t g_t(Q^\top x_t)^\top.</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.6833em;"></span><span class="mord mathnormal">G</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.3em;vertical-align:-1.25em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.05em;"><span style="top:-1.9em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.25em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">g</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.8991em;"><span style="top:-2.453em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">⊤</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.247em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord mathnormal" style="margin-right:0.0576em;">S</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8778em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">GQ</span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:2.3em;vertical-align:-1.25em;"></span><span class="mop op-limits"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:1.05em;"><span style="top:-1.9em;margin-left:0em;"><span class="pstrut" style="height:3.05em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span><span style="top:-3.05em;"><span class="pstrut" style="height:3.05em;"></span><span><span class="mop op-symbol large-op">∑</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:1.25em;"><span></span></span></span></span></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0359em;">g</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0359em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">Q</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8991em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">⊤</span></span></span></span></span></span></span></span><span class="mord"><span class="mord mathnormal">x</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose"><span class="mclose">)</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8991em;"><span style="top:-3.113em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">⊤</span></span></span></span></span></span></span></span><span class="mord">.</span></span></span></span></span></div>
+<p>若 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>Q</mi></mrow><annotation encoding="application/x-tex">Q</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.8778em;vertical-align:-0.1944em;"></span><span class="mord mathnormal">Q</span></span></span></span> 只有 r 个方向，S 的大小为 d × r。第二种写法允许直接用投影后的激活计算 S，不必先存一个 d × k 的 G 再压缩。论文默认 <strong>r = 128</strong>，处理注意力与 MLP 的权重矩阵。</p>
+<p>ActGRA 从当前批次抽样序列的激活组成矩阵，做随机高斯混合，再对结果的转置做 QR 分解，取正交基 Q。直观上，它把方向选择对准本批次实际出现的输入特征，而不是在整个输入空间任意挑方向。</p>
+<p>作者证明，均匀随机 r 维子空间对固定梯度的期望平方范数保留率为 r / k。激活拟合的下界则与激活谱的集中程度和上游梯度有关。<strong>理论并未保证任意任务上都能保留大部分梯度</strong>；完整激活参与拟合的理论条件，也不等同于实践中的抽样拟合和数值扰动。</p>
+<h3 id="section-7">第三步：优化器也在小空间工作，更新再映射回去</h3>
+<p>一阶矩保存在 d × r 空间，二阶矩按行只保存一个标量，这是 RowAdam 风格的设计。得到压缩更新 U 后，通过 <span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML"><semantics><mrow><mi>U</mi><msup><mi>Q</mi><mi mathvariant="normal">⊤</mi></msup></mrow><annotation encoding="application/x-tex">UQ^\top</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:1.0435em;vertical-align:-0.1944em;"></span><span class="mord mathnormal" style="margin-right:0.109em;">U</span><span class="mord"><span class="mord mathnormal">Q</span><span class="msupsub"><span class="vlist-t"><span class="vlist-r"><span class="vlist" style="height:0.8491em;"><span style="top:-3.063em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight">⊤</span></span></span></span></span></span></span></span></span></span></span> 更新原矩阵，并做维度相关的缩放。</p>
+<p>每 <strong>8 次更新</strong>重新拟合投影基。换基时不能把旧坐标的动量直接当成新坐标，因此先按旧基映回，再投到新基；二阶矩为逐行标量，不需要同样的坐标变换。理论上同一子空间内换正交坐标不改变这种更新，但换到不同子空间仍可能丢掉动量分量。</p>
+<p>我们静态核对了<a href="https://github.com/dualverse-ai/pocketrl/blob/ab1aa2da0af22f4ac75e579440e7b3b205a6e38d/pocketrl/actgra.py" target="_blank" rel="noopener noreferrer">官方 ActGRA 实现</a>：它用 hooks 记录投影激活、累积压缩梯度，分块映回更新以限制临时分配。当前实现冻结输入嵌入和输出头，主要更新 decoder 中的线性权重及少量其他参数；不能将其理解为每一个模型参数都参与训练。</p>
+<h3 id="section-8">第四步：BF16 保存权重，额外四位记下舍入误差</h3>
+<p>当更新比 BF16 能表示的间隔更小，直接执行更新可能得到原值。PocketRL 将这次没有落实的差额保存下来，下次与新更新一起加入，再写回 BF16。可概括为：</p>
+<div class="math-display"><span class="katex-display"><span class="katex"><span class="katex-mathml"><math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><semantics><mrow><msub><mi>u</mi><mi>t</mi></msub><mo>=</mo><msub><mi>w</mi><mi>t</mi></msub><mo>+</mo><msub><mi>e</mi><mi>t</mi></msub><mo>+</mo><mi mathvariant="normal">Δ</mi><msub><mi>w</mi><mi>t</mi></msub><mo separator="true">,</mo><mspace width="2em"/><msub><mi>w</mi><mrow><mi>t</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mrow><mi mathvariant="normal">round</mi><mo>⁡</mo></mrow><mrow><mi mathvariant="normal">B</mi><mi mathvariant="normal">F</mi><mn>16</mn></mrow></msub><mo stretchy="false">(</mo><msub><mi>u</mi><mi>t</mi></msub><mo stretchy="false">)</mo><mi mathvariant="normal">.</mi></mrow><annotation encoding="application/x-tex">u_t=w_t+e_t+\Delta w_t,\qquad
+w_{t+1}=\operatorname{round}_{\mathrm{BF16}}(u_t).</annotation></semantics></math></span><span class="katex-html" aria-hidden="true"><span class="katex-base"><span class="katex-strut" style="height:0.5806em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">u</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0269em;">w</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0269em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.7333em;vertical-align:-0.15em;"></span><span class="mord"><span class="mord mathnormal">e</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2222em;"></span><span class="mbin">+</span><span class="mspace" style="margin-right:0.2222em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:0.8917em;vertical-align:-0.2083em;"></span><span class="mord">Δ</span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0269em;">w</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:-0.0269em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mpunct">,</span><span class="mspace" style="margin-right:2em;"></span><span class="mspace" style="margin-right:0.1667em;"></span><span class="mord"><span class="mord mathnormal" style="margin-right:0.0269em;">w</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3011em;"><span style="top:-2.55em;margin-left:-0.0269em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mathnormal mtight">t</span><span class="mbin mtight">+</span><span class="mord mtight">1</span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.2083em;"><span></span></span></span></span></span></span><span class="mspace" style="margin-right:0.2778em;"></span><span class="mrel">=</span><span class="mspace" style="margin-right:0.2778em;"></span></span><span class="katex-base"><span class="katex-strut" style="height:1em;vertical-align:-0.25em;"></span><span class="mop"><span class="mop"><span class="mord mathrm">round</span></span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.3283em;"><span style="top:-2.55em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mtight"><span class="mord mtight"><span class="mord mathrm mtight">BF16</span></span></span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mopen">(</span><span class="mord"><span class="mord mathnormal">u</span><span class="msupsub"><span class="vlist-t vlist-t2"><span class="vlist-r"><span class="vlist" style="height:0.2806em;"><span style="top:-2.55em;margin-left:0em;margin-right:0.05em;"><span class="pstrut" style="height:2.7em;"></span><span class="katex-sizing reset-size6 size3 mtight"><span class="mord mathnormal mtight">t</span></span></span></span><span class="vlist-s">​</span></span><span class="vlist-r"><span class="vlist" style="height:0.15em;"><span></span></span></span></span></span></span><span class="mclose">)</span><span class="mord">.</span></span></span></span></span></div>
+<p>其中 e 是量化保存的舍入余数。论文用当前权重大小对应的 BF16 间隔作为单位，把剩余误差随机舍入为四位整数；这仍是近似表示，不等于完整 FP32 精度。<strong>16 位权重加 4 位余数，合计每个相应权重 2.5 字节</strong>，不是把权重本身量化成四位。</p>
+<p>生成也直接使用这份 BF16 权重，从而避免另存一份推理模型。1.5B 的正式主实验余数使用 <strong>8 位</strong>，7B、27B 使用 4 位；四位能否足够由独立精度消融检查，不能把全部主实验都写成四位。</p>
+<h3 id="section-9">第五步：把省下来的状态换成单卡可执行的训练</h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
+<tr>
+<th>7B 常驻项目</th>
+<th style="text-align:right">标准方案，GiB</th>
+<th style="text-align:right">PocketRL，GiB</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>独立推理权重</td>
+<td style="text-align:right">14.19</td>
+<td style="text-align:right">与训练共享</td>
+</tr>
+<tr>
+<td>BF16 训练权重</td>
+<td style="text-align:right">14.19</td>
+<td style="text-align:right">14.19</td>
+</tr>
+<tr>
+<td>FP32 主权重</td>
+<td style="text-align:right">28.37</td>
+<td style="text-align:right">—</td>
+</tr>
+<tr>
+<td>舍入余数</td>
+<td style="text-align:right">—</td>
+<td style="text-align:right">3.04</td>
+</tr>
+<tr>
+<td>优化器状态</td>
+<td style="text-align:right">56.74</td>
+<td style="text-align:right">0.61</td>
+</tr>
+<tr>
+<td>原表汇总约数</td>
+<td style="text-align:right">113</td>
+<td style="text-align:right">18</td>
+</tr>
+</tbody>
+</table></div><p><em>来源：Table 1，PDF 第 6 页。</em></p>
+<p><strong>84% 是上述常驻存储预算的降幅，不是任意训练场景的峰值显存降幅。</strong> 7B 正式训练峰值为 22.5 GiB，还要为激活、生成缓存、临时更新等留空间。模型能装下 32 GB 的 RTX 5090，也仍受回答长度、上下文和实现配置限制。</p>
+<h2 id="section-10">五、实验设计与结果：先验证完整训练，再分析原因</h2>
+<h3 id="section-11">主实验：同一代码库训练后，数学能力有没有保住</h3>
+<p>训练数据是排除保留题后的 <strong>8,552 道 MATH level 3—5 题</strong>。1.5B、7B、27B 分别训练 <strong>700、500、100 次更新</strong>，每种训练方法用三个种子。Dense、LoGRA、ActGRA 都放在 PocketRL 代码库里比较；Dense 用标准 Adam，LoGRA 使用其 RowAdam 与预测 KL 控制，因此它们是完整训练配置的比较。</p>
+<p>评测共 <strong>1,547 道题</strong>：官方数据准备代码列出 MATH-500 500、AIME 2024 30、AIME 2025 30、AMC 2023 40、Minerva Math 272、OlympiadBench 675。采用程序核验答案，温度 1、top-p 1、回答上限 3,000 tokens、上下文 4,096。</p>
+<p>指标 <strong>avg@8 是每题独立采样八次的平均正确比例，不是八次中有一次答对就通过的 pass@8，也不是挑最优答案</strong>。六集均值对六个数据集等权，不能当作 1,547 题合并准确率。下表括号为三个训练种子之间的标准误，不是单次回答标准差或 95% 置信区间。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
+<tr>
+<th>模型 / 方法</th>
+<th style="text-align:right">MATH-500</th>
+<th style="text-align:right">AIME24</th>
+<th style="text-align:right">AIME25</th>
+<th style="text-align:right">AMC23</th>
+<th style="text-align:right">Minerva</th>
+<th style="text-align:right">Olympiad</th>
+<th style="text-align:right">六集均值</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.5B Base</td>
+<td style="text-align:right">21.9</td>
+<td style="text-align:right">2.5</td>
+<td style="text-align:right">1.7</td>
+<td style="text-align:right">16.3</td>
+<td style="text-align:right">5.4</td>
+<td style="text-align:right">12.6</td>
+<td style="text-align:right">10.0</td>
+</tr>
+<tr>
+<td>1.5B Dense</td>
+<td style="text-align:right">64.5 (0.3)</td>
+<td style="text-align:right">13.2 (0.9)</td>
+<td style="text-align:right">5.7 (0.6)</td>
+<td style="text-align:right">44.5 (0.4)</td>
+<td style="text-align:right">24.8 (0.3)</td>
+<td style="text-align:right">29.3 (0.2)</td>
+<td style="text-align:right">30.3 (0.2)</td>
+</tr>
+<tr>
+<td>1.5B LoGRA</td>
+<td style="text-align:right">69.2 (0.4)</td>
+<td style="text-align:right">12.1 (2.1)</td>
+<td style="text-align:right">7.6 (0.5)</td>
+<td style="text-align:right">45.2 (0.6)</td>
+<td style="text-align:right">27.7 (0.5)</td>
+<td style="text-align:right">32.8 (0.2)</td>
+<td style="text-align:right">32.5 (0.2)</td>
+</tr>
+<tr>
+<td>1.5B ActGRA</td>
+<td style="text-align:right">70.0 (0.5)</td>
+<td style="text-align:right">10.8 (0.7)</td>
+<td style="text-align:right">8.5 (0.8)</td>
+<td style="text-align:right">47.5 (0.7)</td>
+<td style="text-align:right">27.1 (0.3)</td>
+<td style="text-align:right">33.8 (0.4)</td>
+<td style="text-align:right">32.9 (0.2)</td>
+</tr>
+<tr>
+<td>7B Base</td>
+<td style="text-align:right">30.2</td>
+<td style="text-align:right">10.8</td>
+<td style="text-align:right">2.5</td>
+<td style="text-align:right">20.0</td>
+<td style="text-align:right">7.2</td>
+<td style="text-align:right">9.5</td>
+<td style="text-align:right">13.4</td>
+</tr>
+<tr>
+<td>7B Dense</td>
+<td style="text-align:right">76.1 (0.4)</td>
+<td style="text-align:right">22.2 (1.6)</td>
+<td style="text-align:right">9.3 (0.9)</td>
+<td style="text-align:right">60.6 (1.6)</td>
+<td style="text-align:right">33.7 (0.6)</td>
+<td style="text-align:right">38.7 (0.2)</td>
+<td style="text-align:right">40.1 (0.7)</td>
+</tr>
+<tr>
+<td>7B LoGRA</td>
+<td style="text-align:right">77.6 (0.4)</td>
+<td style="text-align:right">24.4 (1.0)</td>
+<td style="text-align:right">11.7 (0.4)</td>
+<td style="text-align:right">61.7 (0.7)</td>
+<td style="text-align:right">34.8 (0.8)</td>
+<td style="text-align:right">40.6 (0.6)</td>
+<td style="text-align:right">41.8 (0.3)</td>
+</tr>
+<tr>
+<td>7B ActGRA</td>
+<td style="text-align:right">79.9 (0.6)</td>
+<td style="text-align:right">23.9 (2.2)</td>
+<td style="text-align:right">12.5 (0.9)</td>
+<td style="text-align:right">63.2 (1.3)</td>
+<td style="text-align:right">36.4 (0.5)</td>
+<td style="text-align:right">42.0 (0.5)</td>
+<td style="text-align:right">43.0 (0.2)</td>
+</tr>
+<tr>
+<td>27B Base</td>
+<td style="text-align:right">80.8</td>
+<td style="text-align:right">25.8</td>
+<td style="text-align:right">25.4</td>
+<td style="text-align:right">66.6</td>
+<td style="text-align:right">41.2</td>
+<td style="text-align:right">47.4</td>
+<td style="text-align:right">47.9</td>
+</tr>
+<tr>
+<td>27B ActGRA</td>
+<td style="text-align:right">94.3 (0.4)</td>
+<td style="text-align:right">51.1 (1.9)</td>
+<td style="text-align:right">44.3 (0.4)</td>
+<td style="text-align:right">86.4 (1.9)</td>
+<td style="text-align:right">49.8 (0.7)</td>
+<td style="text-align:right">62.5 (0.4)</td>
+<td style="text-align:right">64.7 (0.3)</td>
+</tr>
+</tbody>
+</table></div><p><em>来源：Table 3，PDF 第 9 页。前两种骨干为 Qwen2.5-Math，27B 为 Qwen3.8。</em></p>
+<p>ActGRA 的六集均值在 1.5B、7B 上都高于 Dense 与 LoGRA，但并非每一项领先：例如 1.5B 的 AIME24 低于 Dense，7B 的 AIME24 略低于 LoGRA。作者推测低秩更新减少奖励噪声过拟合，但这里没有单独验证这一因果机制。</p>
+<p>27B 结果证明更大模型也能在这种配置下改善，六集均值 <strong>47.9 → 64.7</strong>；它没有对应的 27B Dense、LoGRA 质量对照，不能用来证明三种优化方式在该规模上的相对排名。</p>
+<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/pocketrl/curves.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/pocketrl/curves.png" alt="三个训练方法的数学评测学习曲线" loading="lazy" decoding="async"></a><figcaption>图 2 · 原论文 Figure 4，PDF 第 8 页。左列为 MATH-500，右列为六集均值；上方 1.5B，下方 7B。曲线为三个种子的均值，阴影是一倍标准误。原始矢量图转为 PNG，未改绘。</figcaption></figure>
+<h3 id="section-12">完整训练成本：4.71 美元对应哪一轮实验</h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
+<tr>
+<th>本文正式主实验</th>
+<th style="text-align:right">更新数</th>
+<th>GPU 配置</th>
+<th style="text-align:right">峰值 GiB/卡</th>
+<th style="text-align:right">时间，小时</th>
+<th style="text-align:right">估算美元</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1.5B Dense</td>
+<td style="text-align:right">700</td>
+<td>1 × RTX 5090</td>
+<td style="text-align:right">25.6</td>
+<td style="text-align:right">10.1</td>
+<td style="text-align:right">6.53</td>
+</tr>
+<tr>
+<td>1.5B LoGRA</td>
+<td style="text-align:right">700</td>
+<td>1 × RTX 5090</td>
+<td style="text-align:right">27.4</td>
+<td style="text-align:right">8.8</td>
+<td style="text-align:right">5.66</td>
+</tr>
+<tr>
+<td>1.5B ActGRA</td>
+<td style="text-align:right">700</td>
+<td>1 × RTX 5090</td>
+<td style="text-align:right">15.8</td>
+<td style="text-align:right">8.2</td>
+<td style="text-align:right">5.31</td>
+</tr>
+<tr>
+<td>7B Dense</td>
+<td style="text-align:right">500</td>
+<td>2 × H100</td>
+<td style="text-align:right">74.5</td>
+<td style="text-align:right">7.8</td>
+<td style="text-align:right">46.42</td>
+</tr>
+<tr>
+<td>7B LoGRA</td>
+<td style="text-align:right">500</td>
+<td>1 × RTX 5090</td>
+<td style="text-align:right">31.3</td>
+<td style="text-align:right">12.3</td>
+<td style="text-align:right">7.93</td>
+</tr>
+<tr>
+<td>7B ActGRA</td>
+<td style="text-align:right">500</td>
+<td>1 × RTX 5090</td>
+<td style="text-align:right">22.5</td>
+<td style="text-align:right">7.3</td>
+<td style="text-align:right">4.71</td>
+</tr>
+<tr>
+<td>27B ActGRA</td>
+<td style="text-align:right">100</td>
+<td>4 × RTX 5090</td>
+<td style="text-align:right">31.1</td>
+<td style="text-align:right">9.1</td>
+<td style="text-align:right">23.53</td>
+</tr>
+</tbody>
+</table></div><p><em>来源：Table 3。每次训练的开销，不是三个种子和所有消融的总和。</em></p>
+<p>作者用 <strong>2026-11-25 收集的报价</strong>估价，RTX 5090 的均价为 <strong>0.645 美元/GPU·小时</strong>。7B 的约 7.3 小时乘这个费率即可接近 4.71 美元；原表有四舍五入。费用排除单独评测、空闲和存储，也不含基础模型预训练和研发投入，不能写成今天任意平台都能买到的固定套餐。</p>
+<p>1.5B 的 8.2 小时比 7B 的 7.3 小时长，首先要看到前者训练 700 步、后者 500 步。它不说明大模型每步更快。相同 100 步工作量的测试中，1.5B 与 7B 的 PocketRL/5090 时间分别是 <strong>1.8 与 2.2 小时</strong>。</p>
+<p>每次更新最多生成 128 份、每份 3,000 tokens，理论上限为 <strong>384,000 个生成 tokens/轮</strong>；500 个这样的 rollout 上限是 <strong>192,000,000</strong>。这是上限教学计算，不是实测 token 总量，也不含评测。代码还可能跳过无可用奖励差异的 rollout 更新，不能把“500 更新”理解为只做了 500 个短样本的反向传播。</p>
+<h3 id="section-13">系统主比较：相同 100 步工作量，是否更省钱</h3>
+<p>论文另外固定每轮 16 道题、每题八次采样、最长 3,000 tokens，比较多个代码库。排除一次热身，用随后十次更新的平均时间外推 100 次，因此这是工作量基准估算，不能与上一张完整训练表直接线性拼接。</p>
+<p>下面列出最贴近单卡目标的 <strong>7B / RTX 5090</strong> 全部配置。各库选择能完成更新的最少卡数，最多测试八张；部分配置使用 CPU offloading，而 PocketRL 不使用。</p>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
+<tr>
+<th>代码库</th>
+<th style="text-align:right">GPU 数</th>
+<th>CPU offload</th>
+<th style="text-align:right">峰值 GiB/卡</th>
+<th style="text-align:right">100 步小时</th>
+<th style="text-align:right">100 步美元</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PocketRL</td>
+<td style="text-align:right">1</td>
+<td>否</td>
+<td style="text-align:right">22.5</td>
+<td style="text-align:right">2.2</td>
+<td style="text-align:right">1.40</td>
+</tr>
+<tr>
+<td>Oat</td>
+<td style="text-align:right">2</td>
+<td>是</td>
+<td style="text-align:right">31.3</td>
+<td style="text-align:right">5.0</td>
+<td style="text-align:right">6.42</td>
+</tr>
+<tr>
+<td>verl</td>
+<td style="text-align:right">4</td>
+<td>是</td>
+<td style="text-align:right">31.4</td>
+<td style="text-align:right">4.8</td>
+<td style="text-align:right">12.45</td>
+</tr>
+<tr>
+<td>OpenRLHF</td>
+<td style="text-align:right">2</td>
+<td>是</td>
+<td style="text-align:right">31.2</td>
+<td style="text-align:right">5.9</td>
+<td style="text-align:right">7.58</td>
+</tr>
+<tr>
+<td>LoGRA</td>
+<td style="text-align:right">4</td>
+<td>否</td>
+<td style="text-align:right">31.0</td>
+<td style="text-align:right">3.0</td>
+<td style="text-align:right">7.63</td>
+</tr>
+<tr>
+<td>TRL</td>
+<td style="text-align:right">2</td>
+<td>是</td>
+<td style="text-align:right">31.4</td>
+<td style="text-align:right">12.1</td>
+<td style="text-align:right">15.67</td>
+</tr>
+</tbody>
+</table></div><p><em>来源：Table 2，PDF 第 6 页。这里的 LoGRA 是外部代码库；上一组质量对比的 LoGRA 则在 PocketRL 内实现，两者不能混为一谈。</em></p>
+<p>7B 的下一便宜跨硬件配置也是 Oat，1.40 对 6.42 美元，减少约 <strong>78%</strong>。27B 的 PocketRL 在四张 5090 上为 <strong>23.59 美元/100 步</strong>，下一便宜为 LoGRA 的八张 H100、<strong>102.82 美元</strong>，降低约 <strong>77%</strong>；其他测试库在八张 5090 上均 OOM。27B 的 23.59 与正式训练表的 23.53 属于两种计时口径，沿用原表，不强行合成一个值。</p>
+<p>便宜不等于所有设置都最快：27B 在 H100 上，PocketRL 四卡需 <strong>4.3 小时</strong>，LoGRA 八卡为 <strong>3.9 小时</strong>。成本改善同时来自更少卡数与更低租价，系统差异也包含生成、同步、优化等实现，不能全部归功于某一个数学公式。</p>
+<h3 id="section-14">已发布模型比较：有竞争力，但不是最佳数学模型</h3>
+<div class="table-scroll" tabindex="0" role="region" aria-label="可横向滚动的表格"><table><thead>
+<tr>
+<th>同源 7B 模型</th>
+<th style="text-align:right">MATH-500 avg@8</th>
+<th style="text-align:right">六集均值</th>
+<th style="text-align:right">估算训练美元</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>PocketRL / ActGRA</td>
+<td style="text-align:right">79.9</td>
+<td style="text-align:right">43.0</td>
+<td style="text-align:right">4.71</td>
+</tr>
+<tr>
+<td>RePO-Zero</td>
+<td style="text-align:right">74.1</td>
+<td style="text-align:right">38.3</td>
+<td style="text-align:right">54</td>
+</tr>
+<tr>
+<td>Oat-Zero</td>
+<td style="text-align:right">79.4</td>
+<td style="text-align:right">45.0</td>
+<td style="text-align:right">112</td>
+</tr>
+<tr>
+<td>SimpleRL-Zoo</td>
+<td style="text-align:right">76.3</td>
+<td style="text-align:right">41.1</td>
+<td style="text-align:right">788</td>
+</tr>
+<tr>
+<td>PRIME-Zero</td>
+<td style="text-align:right">80.8</td>
+<td style="text-align:right">42.5</td>
+<td style="text-align:right">1077</td>
+</tr>
+<tr>
+<td>ExGRPO</td>
+<td style="text-align:right">82.7</td>
+<td style="text-align:right">45.2</td>
+<td style="text-align:right">944</td>
+</tr>
+<tr>
+<td>GPG-Zero</td>
+<td style="text-align:right">72.9</td>
+<td style="text-align:right">40.3</td>
+<td style="text-align:right">613</td>
+</tr>
+</tbody>
+</table></div><p><em>来源：Table 3。已发布模型使用各自训练提示评测；论文将公开费用、硬件时长估算及必要的外推混合用于成本汇总。</em></p>
+<p>相对最便宜的已发布对照 54 美元，4.71 美元为其约 <strong>8.7%</strong>，这就是“低于 9% 成本”的比较对象。它不是全部训练库在完全相同配方下的降本比例。PocketRL 六集均值高于所列已发布 7B 模型均值 <strong>42.1%</strong>，但低于 Oat-Zero、ExGRPO，单项也有差距。</p>
+<p>1.5B 的 PocketRL 六集均值 <strong>32.9%</strong>，两个已发布对照的均值为 <strong>33.2%</strong>；其中 Oat-Zero 为 <strong>35.9%</strong>、99 美元，ExGRPO 为 <strong>30.4%</strong>、689 美元。更合适的判断是成本很低且有竞争力，而非同等训练预算下已经全面超过它们。</p>
+<h3 id="section-15">消融与机制：压缩方向和余数是否分别重要</h3>
+<figure class="blog-figure"><a class="article-figure" href="../../assets/img/blog/pocketrl/ablation.png" target="_blank" rel="noopener noreferrer" title="查看原图"><img src="../../assets/img/blog/pocketrl/ablation.png" alt="梯度保留率、投影基与权重精度的分析" loading="lazy" decoding="async"></a><figcaption>图 3 · 原论文 Figure 5，PDF 第 8 页，均为 1.5B 分析。左图比较保留的梯度平方范数；中图只替换投影基；右图比较 BF16、不同余数位宽和 FP32 主权重。原图转为 PNG，未改绘。</figcaption></figure>
+<p>在 <strong>1.5B、rank 128</strong> 的测量中，ActGRA 保留 <strong>45.5%</strong> 的梯度平方范数，随机正交化方向保留 <strong>7.3%</strong>。作者在三个 checkpoint、42 个权重矩阵、互换两批拟合与测量中取平均。这里不是“45.5% 参数被训练”，也不是准确率提升 45.5%；仍有相当多梯度未被保留。</p>
+<p>只把 ActGRA 的基换成随机投影、不加 LoGRA 的 KL 控制，500 步时 MATH-500 从 <strong>68.2% 降到 55.4%</strong>，比完整方法对比更直接支持拟合方向的作用。独立精度实验去掉四位余数，则从 <strong>69.05% 降到 60.9%</strong>；四位、八位余数和 FP32 主权重表现接近。这些是各自设置下的消融，不能把 68.2、69.05 与正式三种子末步 70.0 混成同一条实验。</p>
+<p>附录还显示学习率重要：ActGRA 从默认 1e-6 提到 4e-6 时为 <strong>68.8%</strong>，提到 1e-5 时降为 <strong>51.7%</strong>。LoRA 在所测试最优学习率下同样达到 <strong>68.8%</strong>；它在对应 rank 128 的 7B 单卡 profile 下 OOM，因此未进入主要质量实验。这没有证明所有 rank、量化或目标模块配置的 LoRA 都无法单卡训练。</p>
+<h2 id="section-16">六、我们自己的思考</h2>
+<h3 id="section-17">课题思考：这个领域在研究什么</h3>
+<p>PocketRL 把“训练需要哪些状态”当成可以重新设计的问题。梯度无需始终以完整矩阵存在，权重无需始终配一份完整 FP32 主副本。真正要检查的是，压缩后保留的学习信号是否足以支撑任务改进，以及系统实现能否把存储节省转为实际实验能力。</p>
+<p>论文第 6 节还披露，这些核心方法和初版代码由 rStation 自主科研 Agent 找到，作者随后在平台外复现、增加模型和种子、改写论文并重构代码。它提供了“Agent 候选发现 → 人类复核与扩展”的案例，但不是对该科研平台成功率或完全无人科研能力的独立评测。</p>
+<h3 id="section-18">局限问题思考：目前还存在哪些问题</h3>
+<p>第一，证据集中于一个模型家族和六个数学集合，低秩梯度近似对代码、长上下文、多轮工具使用是否同样可靠尚未知。第二，主方法同时改变投影、优化器与精度，少量种子和独立消融还不足以解释所有泛化收益。第三，报价和短期 profile 外推不能代表整个研究项目的账单，长回答、低有效奖励率或不同 GPU 利用率都可能改变成本。</p>
+<h3 id="section-19">解决方案思考：这些问题有哪些解决方向</h3>
+<p>对应第一点，可以在相同奖励预算下测试代码和长程任务，记录各层梯度保留、失败类型和通用能力退化。对应第二点，可以固定代码路径、优化器及精度，逐项替换投影方向和换基频率，并增加种子、做配对比较。对应第三点，应同时记录完整训练的生成 tokens、有效更新比例、评测时间、峰值显存和总 GPU 小时，再给出当前硬件费率下可重算的成本表。这些是我们的后续实验设想。</p>
+<p><em>资料：<a href="https://arxiv.org/abs/2611.37942v1" target="_blank" rel="noopener noreferrer">论文 v1</a>及其源文件、<a href="https://dualverse-ai.github.io/pocketrl/" target="_blank" rel="noopener noreferrer">项目页</a>、<a href="https://github.com/dualverse-ai/pocketrl/tree/ab1aa2da0af22f4ac75e579440e7b3b205a6e38d" target="_blank" rel="noopener noreferrer">官方代码提交</a>。代码仅静态核对，未运行训练或重测基准。图 1—3 对应原 Figures 3、4、5，归 Stephen Chung、Wenyu Du 所有，按 <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>引用，仅由原始矢量图转为 PNG。表格保留对应原表口径，预算解释与上限计算为本文分析。</em></p>
+</article><div class="article-note">整理自既有科研与阅读笔记。文献结果按原文设置理解，与笔记中的分析、建议及示例区分阅读。</div></div><aside class="article-toc" aria-label="本文目录"><h2>本文目录</h2><ol><li><a href="#section-1">一、课题解读：强化学习训练为什么又占显存又耗时间</a></li><li><a href="#section-2">二、相关文献解读：压缩参数与压缩梯度有什么区别</a></li><li><a href="#section-3">三、研究问题解读：压缩后还能不能学得好</a></li><li><a href="#section-4">四、方法解读：从生成奖励到压缩更新</a></li><li><a href="#section-10">五、实验设计与结果：先验证完整训练，再分析原因</a></li><li><a href="#section-16">六、我们自己的思考</a></li></ol><a href="../">← Blog</a></aside></div><section class="related-writing"><h2>继续阅读</h2><a href="../plam/"><span>论文阅读</span><strong>PlaM：用视觉遮蔽选层，免训练合并多模态模型</strong><i aria-hidden="true">↗</i></a><a href="../ocula/"><span>论文阅读</span><strong>Ocula：先决定看哪里，再用稀疏采样理解视频</strong><i aria-hidden="true">↗</i></a><a href="../gameasgbench/"><span>论文阅读</span><strong>GameASG-Bench：游戏生成 Agent 真的交付了完整行为吗？</strong><i aria-hidden="true">↗</i></a></section></main><footer class="site-footer"><p>© 2026 Linhao Wang <span class="footer-divider">/</span> <span class="lang-zh">更新于 2026 年 11 月</span><span class="lang-en" lang="en">Updated November 2026</span><br><span class="template-credit"><a class="" href="https://github.com/wzsyyh/luka-homepage-template" target="_blank" rel="noopener noreferrer">Luka Homepage Template<span aria-hidden="true"> ↗</span></a> by Yuheng Yang</span></p></footer><script src="../../assets/js/homepage.js"></script><script src="../../assets/js/article.js"></script><script src="../../assets/js/reading-comments.js" defer></script><script src="https://hypothes.is/embed.js" async></script></body></html>
