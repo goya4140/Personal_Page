@@ -177,6 +177,10 @@
     "pocketrl": {
       "source_sha256": "bdf4424dbb2414878985a794c99e1f623020586258547631d7155daf9f58f688",
       "english_sha256": "f35a0e79ea8bcca1c54d0f8d9b0574eb6fa262542bfc404c927ef5e74b94492d"
+    },
+    "basersi": {
+      "source_sha256": "0124a0684a997dc12d912f598e4a794817df5366097f338f01a9ea5dd2d38b5e",
+      "english_sha256": "39b7ccd38098261468075c7889cc35beea9e9864218931e61c2f19740f17ce1b"
     }
   }
 }

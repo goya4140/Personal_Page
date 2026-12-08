@@ -1,5 +1,20 @@
 [
   {
+    "slug": "basersi",
+    "source": "https://arxiv.org/abs/2611.24578v2",
+    "source_pdf": "https://arxiv.org/pdf/2611.24578v2",
+    "source_pdf_sha256": "98cfb8a303864915516a10788e603fc65d4a934e8e80802a06fc53a62e5c700d",
+    "figure_manifest": "assets/img/blog/basersi/sources.json",
+    "imported_on": "2026-12-08",
+    "related_sources": [
+      "https://arxiv.org/abs/2603.28052",
+      "https://arxiv.org/abs/2608.09826",
+      "https://arxiv.org/abs/2511.17864v3",
+      "https://github.com/beita6969/BaseRSI"
+    ],
+    "scope": "Complete bilingual six-section reading with original Figures 3 and 4. Separates development fitting and validation from ID and held-out evaluation, sampling variation from independently repeated improvement, exact injected block gaps from fitted low-rank edits, view alone from procedure at fixed view, and GPU hours to improve from per-question deployment tokens. Cross-backbone results rerun the process per checkpoint. Explains the selected badge case and distinguishes rule-based answer grading from model-judged step adherence. No models rerun."
+  },
+  {
     "slug": "pocketrl",
     "source": "https://arxiv.org/abs/2611.37942v1",
     "source_pdf": "https://arxiv.org/pdf/2611.37942v1",

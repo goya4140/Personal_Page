@@ -1,5 +1,30 @@
 [
   {
+    "slug": "basersi",
+    "title_zh": "BaseRSI：把 Harness 找到的改进写回模型权重",
+    "title_en": "BaseRSI: writing harness improvements into model weights",
+    "summary_zh": "从视觉答题失败中筛选改法，用 ReGap 测量逐块激活变化，再用 ReKey 写入权重。解读同分布与留出结果、回放消融及改进成本。",
+    "summary_en": "From verified visual-task improvements to block-local ReGap targets and ReKey weight edits, with held-out results, replay ablations, and improvement costs.",
+    "tags_zh": [
+      "人工智能",
+      "多模态模型",
+      "论文阅读"
+    ],
+    "tags_en": [
+      "Artificial Intelligence",
+      "Multimodal models",
+      "Paper reading"
+    ],
+    "kind": "reading",
+    "date": "2026-12-08",
+    "paper": {
+      "title": "BaseRSI: Recursive Self-Improvement of a Base Vision-Language Model via Training-Free Harness Internalization",
+      "url": "https://arxiv.org/abs/2611.24578v2",
+      "venue": "arXiv v2 · 2026-12-01"
+    },
+    "cover": "assets/img/blog/basersi/framework.png"
+  },
+  {
     "slug": "pocketrl",
     "title_zh": "PocketRL：为什么一张 RTX 5090 能做 7B 强化学习后训练",
     "title_en": "PocketRL: fitting 7B reinforcement-learning post-training on one RTX 5090",

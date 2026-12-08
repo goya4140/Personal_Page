@@ -1,0 +1,36 @@
+{
+  "paper": "BaseRSI: Recursive Self-Improvement of a Base Vision-Language Model via Training-Free Harness Internalization",
+  "authors": [
+    "Mingda Zhang",
+    "Yuanhao Dong",
+    "Qiang Huang",
+    "Rui Qian",
+    "Yanjin Li",
+    "Zhenyu Liu",
+    "Xiao Huang",
+    "Zihao Yang",
+    "Jian Wang",
+    "Pinjia He",
+    "Xiaoying Tang"
+  ],
+  "version": "arXiv:2611.24578v2",
+  "source_url": "https://arxiv.org/abs/2611.24578v2",
+  "source_pdf": "https://arxiv.org/pdf/2611.24578v2",
+  "source_pdf_sha256": "98cfb8a303864915516a10788e603fc65d4a934e8e80802a06fc53a62e5c700d",
+  "paper_license": "CC BY 4.0",
+  "paper_license_url": "https://creativecommons.org/licenses/by/4.0/",
+  "figures": [
+    {
+      "file": "framework.png",
+      "original_figure": 3,
+      "pdf_page": 4,
+      "transformation": "Cropped the full framework diagram from the PDF page and rendered it to PNG."
+    },
+    {
+      "file": "experiments.png",
+      "original_figure": 4,
+      "pdf_page": 7,
+      "transformation": "Cropped the complete eight-panel experiment figure and rendered it to PNG."
+    }
+  ]
+}
